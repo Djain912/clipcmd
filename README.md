@@ -5,6 +5,15 @@
 <h1 align="center">clipcmd</h1>
 
 <p align="center">
+  <a href="https://peerlist.io/devtheos/project/clipcmd" target="_blank" rel="noreferrer">
+    <img src="https://peerlist.io/api/v1/projects/embed/PRJHGNQ97P6JDR77E28E79OO6JPRGE?showUpvote=false&theme=light" alt="Clipcmd" style="height: 72px;" />
+  </a>
+  <a href="https://www.producthunt.com/products/clipcmd?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-clipcmd" target="_blank" rel="noopener noreferrer">
+    <img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1307478&theme=light&t=1794669194641" alt="clipcmd - Copy past made easier from terminals | Product Hunt" width="250" height="54" />
+  </a>
+</p>
+
+<p align="center">
   Copy buttons after every terminal command: the command, its output, or both — in one click.
 </p>
 
@@ -56,7 +65,6 @@ You need [Node.js](https://nodejs.org) 20 or newer (`node -v` tells you which on
 
    ```bash
    npm install -g clipcmd
-   ```
 
 2. **Set it up for your shell** (run this in the shell you use; once per shell):
 
