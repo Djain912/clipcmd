@@ -4,7 +4,7 @@
  * what the daemon recorded. Commands are fed on stdin to `bash -i`, which
  * still runs PROMPT_COMMAND and DEBUG traps like a terminal session.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,6 +22,10 @@ import {
 } from '../helpers';
 
 const BASH = findBash();
+/** The tested bash's version as major * 100 + minor (macOS ships 3.2: 302). */
+const BASH_VERSION = BASH
+  ? Number(spawnSync(BASH, ['-c', 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))']).stdout.toString().trim())
+  : 0;
 const VSCODE_SCRIPT = findVsCodeBashIntegration();
 const HOOK = fs.readFileSync(path.join(REPO_ROOT, 'hooks', 'bash.sh'), 'utf8');
 
@@ -207,8 +211,14 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
       const log = sessionLog('bash-key2');
       const script = [`printf 'out' >> '${log}'`, `echo x${ALT_SHIFT_C}`].join('\n');
       const env = { CLIPCMD_SESSION: 'bash-key2' };
-      const own = await runBash(`bind -x '"\\eC": echo USER-BINDING'\n${HOOK}`, script, { env });
-      expect(own.output).toContain('USER-BINDING');
+      // A macro that types text...
+      await runBash(`bind '"\\eC": "USERKEY"'\n${HOOK}`, script, { env });
+      expect(commands().at(-1)).toBe('echo xUSERKEY');
+      // ...and a shell command, which bash can list (bind -X) from 4.3 on
+      if (BASH_VERSION >= 403) {
+        const own = await runBash(`bind -x '"\\eC": echo USER-BINDING'\n${HOOK}`, script, { env });
+        expect(own.output).toContain('USER-BINDING');
+      }
       await runBash(HOOK, script, { env: { ...env, CLIPCMD_COPY_KEY: '0' } });
       fs.writeFileSync(path.join(dir, 'config.json'), '{\n  "copyKey": false\n}\n');
       await runBash(HOOK, script, { env });
@@ -216,7 +226,8 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
     });
   });
 
-  it('does not take a key binding (bind -x, e.g. fzf) for a command', async () => {
+  // bash 4.0+ (READLINE_POINT tells a key binding from a command)
+  it.skipIf(BASH_VERSION < 400)('does not take a key binding (bind -x, e.g. fzf) for a command', async () => {
     const run = await runBash(`${HOOK}\nbind -x '"\\eK": echo FROM-KEY'`, 'echo one\n\x1bKecho two');
     expect(run.output).toContain('FROM-KEY');
     expect(commands()).toEqual(['echo one', 'echo two']);

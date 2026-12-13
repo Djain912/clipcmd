@@ -166,16 +166,28 @@ _clipcmd_copy_last() {
 # (the clipcmd extension handles the key there).
 _clipcmd_bind_copy_key() {
   [[ "${CLIPCMD_COPY_KEY:-}" != 0 && "${TERM_PROGRAM:-}" != vscode ]] || return 0
-  local config="" off='"copyKey"[[:space:]]*:[[:space:]]*false' nl=$'\n' bindings
+  local config="" off='"copyKey"[[:space:]]*:[[:space:]]*false'
   [[ -r "$_clipcmd_dir/config.json" ]] && IFS= read -r -d '' config < "$_clipcmd_dir/config.json"
   [[ "$config" =~ $off ]] && return 0
-  # The key is taken unless it is bound to readline's default (do-lowercase-version:
-  # Alt+Shift+C does what Alt+C does, capitalize-word) or to clipcmd. One command
-  # substitution and no loop over the lines, which would cost ~0.2s on Windows.
-  bindings="$nl$(bind -m emacs -p 2>/dev/null; bind -m emacs -X 2>/dev/null)$nl"
-  bindings=${bindings//"$nl\"\\eC\": do-lowercase-version$nl"/$nl}
-  bindings=${bindings//"$nl\"\\eC\": \"_clipcmd_copy_last\"$nl"/$nl}
-  [[ "$bindings" == *"$nl\"\\eC\": "* ]] && return 0
+  # What the key does now: shell commands (bind -X) and macros (bind -s), then
+  # readline functions (bind -p). Readline writes the key as "\eC", or as
+  # "\M-C" with convert-meta on; bind -X writes `"\eC": cmd` or (bash 5.3)
+  # `"\eC" cmd`. One command substitution, and no loop or pattern substitution
+  # over the long list of functions: on Windows a loop costs ~0.2s, and bash
+  # 3.2 takes seconds for a pattern substitution in a UTF-8 locale.
+  local bindings commands key='"\\(e|M-)C":? ([^[:space:]]+)'
+  bindings="$(bind -m emacs -X 2>/dev/null; bind -m emacs -s 2>/dev/null; echo '#clipcmd#'; bind -m emacs -p 2>/dev/null)"
+  commands=${bindings%%'#clipcmd#'*}
+  commands=${commands//'"\eC": "_clipcmd_copy_last"'/}
+  commands=${commands//'"\eC" "_clipcmd_copy_last"'/}
+  commands=${commands//'"\eC": _clipcmd_copy_last'/}
+  commands=${commands//'"\eC" _clipcmd_copy_last'/}
+  [[ "$commands" == *'"\eC"'* || "$commands" == *'"\M-C"'* ]] && return 0
+  # A function other than readline's default, do-lowercase-version (Alt+Shift+C
+  # then does what Alt+C does, capitalize-word)
+  if [[ "${bindings#*'#clipcmd#'}" =~ $key ]] && [[ "${BASH_REMATCH[2]}" != do-lowercase-version ]]; then
+    return 0
+  fi
   bind -m emacs -x '"\eC": _clipcmd_copy_last' 2>/dev/null
   return 0
 }

@@ -89,7 +89,7 @@ Where output is not captured, only `[COPY CMD]` and `[+]` are shown, and the ter
 
 **Copy without the mouse: Alt+Shift+C** copies the output of the last command that printed something — commands like `cd` that print nothing are skipped — while you keep typing. It works in PowerShell (with PSReadLine), bash, zsh and fish, in every terminal; in VS Code the clipcmd extension handles it (**clipcmd: Copy Last Output**, and **clipcmd: Copy Last Command and Output** in the Command Palette). zsh shows what it copied under the prompt, the other shells ring the bell when there is nothing to copy. On macOS, Option+Shift+C types `Ç` unless your terminal sends Option as Meta (iTerm2: Profiles → Keys; Terminal: "Use Option as Meta key").
 
-clipcmd leaves the key alone when you have bound it yourself, and in vi mode (where Esc C changes the rest of the line). `"copyKey": false` or `CLIPCMD_COPY_KEY=0` turns it off. To use another key, bind clipcmd's function after the clipcmd block in your shell config (`output` can be `both` for `$ command` and its output, or `cmd`):
+clipcmd leaves the key alone when you have bound it yourself (except with `bind -x` in bash 3.2, macOS's built-in bash, which cannot list such bindings), and in vi mode (where Esc C changes the rest of the line). `"copyKey": false` or `CLIPCMD_COPY_KEY=0` turns it off. To use another key, bind clipcmd's function after the clipcmd block in your shell config (`output` can be `both` for `$ command` and its output, or `cmd`):
 
 | Shell | Binding (Ctrl+X then C as an example) |
 |-------|---------|
