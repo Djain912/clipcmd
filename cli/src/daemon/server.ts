@@ -53,11 +53,30 @@ export interface DaemonServerOptions {
   clickTip?: () => string | undefined;
   /** Confirms a successful click to the user ("Copied command"); see shared/copyFeedback.ts. */
   onCopied?: (message: string) => void;
+  /** Start each button line with ✓ or ✗ exit N (default true). */
+  exitMarker?: boolean;
 }
 
 /** Formats one block as `$ {command}\n{output}`. */
 function commandWithOutput(block: Block): string {
   return `$ ${block.command}\n${block.output}`;
+}
+
+type CopyType = 'cmd' | 'output' | 'both';
+
+function isCopyType(type: string | null): type is CopyType {
+  return type === 'cmd' || type === 'output' || type === 'both';
+}
+
+/** The text a copy of this type puts on the clipboard. */
+function textFor(block: Block, type: CopyType): string {
+  return type === 'cmd' ? block.command : type === 'output' ? block.output : commandWithOutput(block);
+}
+
+/** A command line short enough for a confirmation tag. */
+function shortCommand(command: string): string {
+  const line = command.replace(/\s+/g, ' ').trim();
+  return line.length > 40 ? `${line.slice(0, 39)}\u2026` : line;
 }
 
 export class DaemonServer {
@@ -80,10 +99,18 @@ export class DaemonServer {
   /** When a VS Code window running the clipcmd extension last checked in. */
   private vscodeSeenAt = -Infinity;
 
+  /**
+   * When an extension that does not know the exit marker (0.0.3 and older)
+   * last checked in. It would leave a marked button line in copied output,
+   * so VS Code terminals get unmarked lines while it is around.
+   */
+  private markerlessVscodeSeenAt = -Infinity;
+
   private readonly routes: Record<string, RouteHandler> = {
     '/start': (q, r) => this.handleStart(q, r),
     '/end': (q, r) => this.handleEnd(q, r),
     '/copy': (q, r, req) => this.handleCopy(q, r, req),
+    '/copy-last': (q, r, req) => this.handleCopyLast(q, r, req),
     '/select': (q, r, req) => this.handleSelect(q, r, req),
     '/copy-selected': (q, r, req) => this.handleCopySelected(q, r, req),
     '/output': (q, r, req) => this.handleOutput(q, r, req),
@@ -103,6 +130,7 @@ export class DaemonServer {
   private readonly buttonLinks: ButtonLinks | undefined;
   private readonly clickTip: () => string | undefined;
   private readonly onCopied: (message: string) => void;
+  private readonly exitMarker: boolean;
 
   constructor(
     private readonly ringBuffer: RingBuffer,
@@ -123,6 +151,7 @@ export class DaemonServer {
     this.buttonLinks = options.buttonLinks;
     this.clickTip = options.clickTip ?? (() => undefined);
     this.onCopied = options.onCopied ?? (() => {});
+    this.exitMarker = options.exitMarker ?? true;
   }
 
   /** Tells the user the click worked; a failing confirmation never fails the copy. */
@@ -347,7 +376,9 @@ export class DaemonServer {
       scheme === 'clipcmd' && block.term !== 'vscode' && links
         ? (button: string, url: string) => links.urlFor(block.id, button, url) ?? url
         : undefined;
-    let body = buildButtonsString(block, this.port, { scheme, withOutput, wrap });
+    const marker =
+      this.exitMarker && !(block.term === 'vscode' && this.now() - this.markerlessVscodeSeenAt < CLIENT_TTL_MS);
+    let body = buildButtonsString(block, this.port, { scheme, withOutput, wrap, marker });
     if (!this.tippedSessions.has(sid)) {
       if (this.tippedSessions.size >= 1024) this.tippedSessions.clear();
       this.tippedSessions.add(sid);
@@ -388,7 +419,7 @@ export class DaemonServer {
       return;
     }
 
-    if (type !== 'cmd' && type !== 'output' && type !== 'both') {
+    if (!isCopyType(type)) {
       reply(req, res, 400, 'Invalid type: must be "cmd", "output" or "both"');
       return;
     }
@@ -399,10 +430,8 @@ export class DaemonServer {
       return;
     }
 
-    const textToCopy = type === 'cmd' ? block.command : type === 'output' ? block.output : commandWithOutput(block);
-
     try {
-      await this.clipboard.write(textToCopy);
+      await this.clipboard.write(textFor(block, type));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.log(`Clipboard write failed: ${message}`);
@@ -412,6 +441,52 @@ export class DaemonServer {
     const what = type === 'cmd' ? 'command' : type === 'output' ? 'output' : 'command and output';
     reply(req, res, 200, `Copied ${what} to clipboard`);
     this.confirm(type === 'cmd' ? 'Copied command' : type === 'output' ? 'Copied output' : 'Copied command + output');
+  }
+
+  /**
+   * /copy-last?sid=..&type=output — the hooks' keyboard shortcut (Alt+Shift+C).
+   * Copies from the session's newest finished command; for output (and both),
+   * the newest one that printed something, so a `cd` or `clear` in between
+   * does not get in the way. 404 with a reason when there is nothing to copy.
+   */
+  private async handleCopyLast(
+    query: URLSearchParams,
+    res: http.ServerResponse,
+    req: http.IncomingMessage
+  ): Promise<void> {
+    const type = query.get('type') ?? 'output';
+    if (!isCopyType(type)) {
+      reply(req, res, 400, 'Invalid type: must be "cmd", "output" or "both"');
+      return;
+    }
+    const sid = this.sessionId(query);
+    const blocks = this.ringBuffer
+      .getAll()
+      .filter((b) => b.sessionId === sid)
+      .reverse();
+    const block = type === 'cmd' ? blocks[0] : blocks.find((b) => b.output.trim() !== '');
+    if (!block) {
+      const reason =
+        blocks.length === 0
+          ? 'No command has finished in this terminal yet.'
+          : this.outputAvailable(blocks[0])
+            ? 'The recent commands in this terminal printed nothing.'
+            : 'This terminal does not capture command output.';
+      reply(req, res, 404, reason);
+      return;
+    }
+
+    try {
+      await this.clipboard.write(textFor(block, type));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.log(`Clipboard write failed: ${message}`);
+      reply(req, res, 500, `Clipboard write failed: ${message}`);
+      return;
+    }
+    const what = type === 'cmd' ? 'command' : type === 'output' ? 'output' : 'command + output';
+    reply(req, res, 200, `Copied ${what} of ${block.command}`);
+    this.confirm(`Copied ${what}: ${shortCommand(block.command)}`);
   }
 
   /**
@@ -561,13 +636,17 @@ export class DaemonServer {
     return blocks.find((b) => b.term === 'vscode' && b.timestamp >= cutoff && matches(b));
   }
 
-  /** /client?kind=vscode — the VS Code extension announces itself. */
+  /**
+   * /client?kind=vscode — the VS Code extension announces itself; `marker=1`
+   * says it recognizes button lines that start with the exit marker.
+   */
   private handleClient(query: URLSearchParams, res: http.ServerResponse): void {
     if (query.get('kind') !== 'vscode') {
       send(res, 400, 'Invalid kind');
       return;
     }
     this.vscodeSeenAt = this.now();
+    if (query.get('marker') !== '1') this.markerlessVscodeSeenAt = this.vscodeSeenAt;
     send(res, 200, JSON.stringify({ status: 'ok' }), 'application/json');
   }
 

@@ -177,6 +177,51 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
     expect(daemon.ringBuffer.getAll()[0].output).toBe('captured\n');
   });
 
+  describe('Alt+Shift+C (copy the last output)', () => {
+    const ALT_SHIFT_C = '\x1bC';
+    /** A session that captures output, like `clipcmd shell`: commands append to its log. */
+    const sessionLog = (sid: string) => {
+      fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+      const file = path.join(dir, 'sessions', `${sid}.log`).replace(/\\/g, '/');
+      fs.writeFileSync(file, '');
+      return file;
+    };
+
+    it('copies the last output, skipping a command that printed nothing, and keeps the line being typed', async () => {
+      const log = sessionLog('bash-key');
+      await runBash(HOOK, [`printf 'captured output' >> '${log}'`, 'cd .', `echo typ${ALT_SHIFT_C}ed`].join('\n'), {
+        env: { CLIPCMD_SESSION: 'bash-key' },
+      });
+      expect(daemon.clipboard.writes).toEqual(['captured output']);
+      expect(commands().at(-1)).toBe('echo typed');
+    });
+
+    it('rings the bell when there is nothing to copy', async () => {
+      const run = await runBash(HOOK, `${ALT_SHIFT_C}echo after`);
+      expect(run.output).toContain('\x07');
+      expect(daemon.clipboard.writes).toEqual([]);
+      expect(commands()).toEqual(['echo after']);
+    });
+
+    it('leaves a key the user bound alone, and can be turned off', async () => {
+      const log = sessionLog('bash-key2');
+      const script = [`printf 'out' >> '${log}'`, `echo x${ALT_SHIFT_C}`].join('\n');
+      const env = { CLIPCMD_SESSION: 'bash-key2' };
+      const own = await runBash(`bind -x '"\\eC": echo USER-BINDING'\n${HOOK}`, script, { env });
+      expect(own.output).toContain('USER-BINDING');
+      await runBash(HOOK, script, { env: { ...env, CLIPCMD_COPY_KEY: '0' } });
+      fs.writeFileSync(path.join(dir, 'config.json'), '{\n  "copyKey": false\n}\n');
+      await runBash(HOOK, script, { env });
+      expect(daemon.clipboard.writes).toEqual([]);
+    });
+  });
+
+  it('does not take a key binding (bind -x, e.g. fzf) for a command', async () => {
+    const run = await runBash(`${HOOK}\nbind -x '"\\eK": echo FROM-KEY'`, 'echo one\n\x1bKecho two');
+    expect(run.output).toContain('FROM-KEY');
+    expect(commands()).toEqual(['echo one', 'echo two']);
+  });
+
   it('tells the daemon which terminal it runs in (Windows Terminal needs other links)', async () => {
     await runBash(HOOK, 'echo one', { env: { WT_SESSION: 'wt-1' } });
     await runBash(HOOK, 'echo two', { env: { WT_SESSION: 'wt-1', TERM_PROGRAM: 'vscode' } }); // VS Code started from WT
@@ -199,8 +244,10 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
 
   it('backs off after the daemon stops answering instead of slowing every command', async () => {
     writePortFile(await freePort(), process.pid, path.join(dir, 'port')); // nothing listens there
-    const fast = await runBash('', 'true');
-    const run = await runBash(HOOK, Array.from({ length: 6 }, (_, i) => `echo ${i}`).join('\n'));
+    const script = Array.from({ length: 6 }, (_, i) => `echo ${i}`).join('\n');
+    // The same commands without the hook: only the hook's own time counts
+    const fast = await runBash('', script);
+    const run = await runBash(HOOK, script);
     expect(buttonCount(run.output)).toBe(0);
     expect(stripAnsi(run.output)).not.toMatch(/curl|error/i);
     // Without back-off each of the 6 commands would wait for the 0.5s connect timeout
@@ -243,6 +290,18 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
         ['false', 1],
       ]);
       expect(markers(run.output)).toEqual(['E:echo two | cat', 'C', 'BUTTONS', 'D:0', 'E:false', 'C', 'BUTTONS', 'D:1']);
+    });
+
+    it('leaves Alt+Shift+C to the clipcmd extension, so VS Code does not take it for a command', async () => {
+      const run = await runBash(HOOK, 'echo two\n\x1bCfalse', {
+        initFile: VSCODE_SCRIPT,
+        env: { VSCODE_INJECTION: '1', TERM_PROGRAM: 'vscode' },
+      });
+      expect(blocks()).toEqual([
+        ['echo two', 0],
+        ['false', 1],
+      ]);
+      expect(markers(run.output)).toEqual(['E:echo two', 'C', 'BUTTONS', 'D:0', 'E:false', 'C', 'BUTTONS', 'D:1']);
     });
 
     it('keeps VS Code working when the hook is sourced mid-session', async () => {

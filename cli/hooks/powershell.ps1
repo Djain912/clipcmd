@@ -108,6 +108,37 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
     }
   }
 
+  # Writes the daemon's text (the buttons) to the console. Windows PowerShell's
+  # console often uses a legacy code page (437) that has no check or cross mark
+  # for the exit marker, so text with non-ASCII characters is written as UTF-8.
+  function global:__Clipcmd-Write([string]$Text) {
+    if ($Text -match '[^\x00-\x7F]' -and [Console]::OutputEncoding.CodePage -ne 65001) {
+      $previous = [Console]::OutputEncoding
+      try {
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+        [Console]::Write($Text)
+        return
+      } catch {
+      } finally {
+        try { [Console]::OutputEncoding = $previous } catch { }
+      }
+    }
+    [Console]::Write($Text)
+  }
+
+  # Copies from this session's last command (Alt+Shift+C): its output, or with
+  # 'both' or 'cmd' the other kinds. The daemon skips commands that printed
+  # nothing. Rings the bell when there is nothing to copy.
+  function global:__Clipcmd-CopyLast([string]$Type = 'output') {
+    Set-StrictMode -Off
+    if ('output', 'both', 'cmd' -notcontains $Type) { $Type = 'output' }
+    $state = $global:__ClipcmdState
+    $result = __Clipcmd-Request ('/copy-last?type=' + $Type + '&sid=' + [System.Uri]::EscapeDataString($state.Session))
+    if ($null -eq $result) {
+      try { [Microsoft.PowerShell.PSConsoleReadLine]::Ding() } catch { }
+    }
+  }
+
   # Invisible marker telling `clipcmd shell` where a command's output starts or ends
   function global:__Clipcmd-Mark([string]$Kind) {
     $state = $global:__ClipcmdState
@@ -155,7 +186,7 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
           }
         }
         $buttons = __Clipcmd-Request ('/end?exitCode=' + $exitCode + '&sid=' + [System.Uri]::EscapeDataString($state.Session))
-        if ($buttons) { [Console]::Write($buttons) }
+        if ($buttons) { __Clipcmd-Write $buttons }
       } catch { }
     }
 
@@ -257,6 +288,21 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
     $null = __Clipcmd-AutoStart
   }
   Remove-Variable __clipcmdMatch -ErrorAction Ignore
+
+  # Alt+Shift+C copies the output of the last command, unless the key is
+  # already taken or this is turned off ("copyKey": false in config.json, or
+  # CLIPCMD_COPY_KEY=0). PSReadLine lists Alt+Shift+C as "Alt+C".
+  try {
+    $__clipcmdCopyKey = $env:CLIPCMD_COPY_KEY -ne '0'
+    if ($__clipcmdCopyKey -and [System.IO.File]::Exists($global:__ClipcmdState.ConfigFile)) {
+      $__clipcmdCopyKey = -not ([System.IO.File]::ReadAllText($global:__ClipcmdState.ConfigFile) -match '"copyKey"\s*:\s*false')
+    }
+    if ($__clipcmdCopyKey -and -not (Get-PSReadLineKeyHandler -Bound | Where-Object { $_.Key -ceq 'Alt+C' -and $_.Function -ne 'ClipcmdCopyLastOutput' })) {
+      Set-PSReadLineKeyHandler -Chord 'Alt+Shift+C' -BriefDescription 'ClipcmdCopyLastOutput' `
+        -Description 'clipcmd: copy the output of the last command' -ScriptBlock { __Clipcmd-CopyLast 'output' }
+    }
+  } catch { }
+  Remove-Variable __clipcmdCopyKey -ErrorAction Ignore
 
   __Clipcmd-WrapPrompt
 }

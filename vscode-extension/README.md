@@ -48,8 +48,12 @@ The clipcmd daemon starts by itself with your first terminal. **clipcmd: Check D
 
 **Makes clicks silent.** The buttons are `clipcmd://` links. The extension adds `clipcmd` to `terminal.integrated.allowedLinkSchemes` once, so VS Code does not ask before opening them.
 
+**Copies the last output with Shift+Alt+C** while the terminal has focus, in any shell. The extension adds the command to `terminal.integrated.commandsToSkipShell` once, so the terminal hands the key to VS Code instead of the shell (remove it there, or add `-clipcmd.copyLastOutput`, to give the key back to the shell). Commands that print nothing, like `cd`, are skipped.
+
 **Commands** (Command Palette):
 
+- **clipcmd: Copy Last Output** (Shift+Alt+C in the terminal) — copies what the last command in the active terminal printed.
+- **clipcmd: Copy Last Command and Output** — copies `$ command` and its output, like [COPY BOTH].
 - **clipcmd: Check Daemon** — shows whether the clipcmd background daemon is running. When it is not, the notification offers **Start Daemon**.
 - **clipcmd: Start Daemon** — runs `clipcmd start`. If the CLI is not installed, it tells you how to install it.
 

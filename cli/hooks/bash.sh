@@ -143,6 +143,43 @@ _clipcmd_send_end() {
   return 0
 }
 
+# Copies from this session's last command (Alt+Shift+C): its output, or with
+# `both` or `cmd` the other kinds. The daemon skips commands that printed
+# nothing. Rings the bell when there is nothing to copy.
+_clipcmd_copy_last() {
+  local type="${1:-output}"
+  case "$type" in output|both|cmd) ;; *) type=output ;; esac
+  if _clipcmd_read_port; then
+    _clipcmd_urlencode "$_clipcmd_session"
+    curl --silent --fail --max-time 2 --connect-timeout 0.5 --output /dev/null \
+      "http://127.0.0.1:${_clipcmd_port}/copy-last?type=${type}&sid=${_clipcmd_enc}" 2>/dev/null && return 0
+  fi
+  printf '\a' >&2
+  return 0
+}
+
+# Binds Alt+Shift+C (ESC C) to _clipcmd_copy_last in the emacs keymap, unless
+# it is turned off ("copyKey": false in config.json, or CLIPCMD_COPY_KEY=0) or
+# the user bound the key. Not in vi mode, where ESC C is a command (change to
+# the end of the line), and not in VS Code: its shell integration takes any
+# `bind -x` command for a command line, and then misses the next real one
+# (the clipcmd extension handles the key there).
+_clipcmd_bind_copy_key() {
+  [[ "${CLIPCMD_COPY_KEY:-}" != 0 && "${TERM_PROGRAM:-}" != vscode ]] || return 0
+  local config="" off='"copyKey"[[:space:]]*:[[:space:]]*false' nl=$'\n' bindings
+  [[ -r "$_clipcmd_dir/config.json" ]] && IFS= read -r -d '' config < "$_clipcmd_dir/config.json"
+  [[ "$config" =~ $off ]] && return 0
+  # The key is taken unless it is bound to readline's default (do-lowercase-version:
+  # Alt+Shift+C does what Alt+C does, capitalize-word) or to clipcmd. One command
+  # substitution and no loop over the lines, which would cost ~0.2s on Windows.
+  bindings="$nl$(bind -m emacs -p 2>/dev/null; bind -m emacs -X 2>/dev/null)$nl"
+  bindings=${bindings//"$nl\"\\eC\": do-lowercase-version$nl"/$nl}
+  bindings=${bindings//"$nl\"\\eC\": \"_clipcmd_copy_last\"$nl"/$nl}
+  [[ "$bindings" == *"$nl\"\\eC\": "* ]] && return 0
+  bind -m emacs -x '"\eC": _clipcmd_copy_last' 2>/dev/null
+  return 0
+}
+
 # Returns the full command line being executed. BASH_COMMAND only holds the
 # current simple command (`ls` for `ls | grep x`), so prefer the history entry
 # when it belongs to this command. It doesn't when HISTCONTROL skipped it
@@ -198,10 +235,17 @@ _clipcmd_return() { return "$1"; }
 # DEBUG trap entry point; runs any DEBUG trap that existed before clipcmd.
 _clipcmd_debug_trap() {
   local status=$? last_arg="$1"
+  # A key binding (`bind -x`: ours, fzf's, ...) is running, not a command
+  # line: neither we nor a chained trap (VS Code's) may take it for one.
+  if [[ -n "${READLINE_POINT:-}" ]]; then
+    _clipcmd_return "$status" "$last_arg"
+    return
+  fi
   case "$BASH_COMMAND" in
-    # Our PROMPT_COMMAND entries are plumbing, not commands: hide them from
-    # chained traps too, or e.g. VS Code would mark `_clipcmd_arm` as a command start.
-    _clipcmd_precmd|_clipcmd_arm)
+    # Our PROMPT_COMMAND entries and key binding are plumbing, not commands: hide
+    # them from chained traps too, or e.g. VS Code would mark `_clipcmd_arm` as
+    # a command start. (bash 3.2 has no READLINE_POINT for the key binding.)
+    _clipcmd_precmd|_clipcmd_arm|_clipcmd_copy_last)
       _clipcmd_return "$status" "$last_arg"
       return
       ;;
@@ -270,6 +314,7 @@ if [[ $- == *i* && -z "${_clipcmd_installed:-}" ]]; then
     unset _clipcmd_status
   fi
   _clipcmd_check_daemon
+  _clipcmd_bind_copy_key
 
   if [[ -n "${bash_preexec_imported:-}${__bp_imported:-}" ]]; then
     preexec_functions+=(_clipcmd_bp_preexec)

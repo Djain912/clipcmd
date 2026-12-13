@@ -148,12 +148,27 @@ describe('OutputCapture (cutting command output out of the mirrored session)', (
     expect(sent).toEqual([[1, 'first']]);
   });
 
+  it('stops at a button line that starts with the colored exit marker', async () => {
+    const marked = `${ESC}[31m\u2717 exit 1${ESC}[39m ${BUTTONS}`;
+    await feed(capture, `PS> npm test\r\n${mark('start', 1)}FAIL a.test.ts\r\n${mark('end', 1)}${marked}PS> `);
+    await waitFor(() => sent.length === 1);
+    expect(sent).toEqual([[1, 'FAIL a.test.ts']]);
+  });
+
   it('findButtonsLine / extractText helpers', async () => {
     await feed(capture, `a\r\n${BUTTONS}b`);
     expect(findButtonsLine(term, 0, 3)).toBe(1);
     expect(findButtonsLine(term, 2, 3)).toBe(-1);
     expect(extractText(term, 0, 3)).toBe('a\n[COPY CMD] [COPY OUTPUT] [COPY BOTH] [+]\nb');
     expect(extractText(term, 0, 3, true)).toBe('[COPY CMD] [COPY OUTPUT] [COPY BOTH] [+]\nb');
+  });
+
+  it('findButtonsLine reads a button line wrapped over several rows as one', async () => {
+    // 40 columns: the marked line takes two rows, and the second row is a continuation
+    await feed(capture, `out\r\n\u2717 exit 1 ${BUTTONS}PS> `);
+    expect(term.buffer.normal.getLine(2)?.isWrapped).toBe(true);
+    expect(findButtonsLine(term, 0, 4)).toBe(1);
+    expect(findButtonsLine(term, 2, 4)).toBe(-1); // starts above the range
   });
 });
 

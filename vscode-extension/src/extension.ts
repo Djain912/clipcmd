@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { runCli } from './cli';
 import { DaemonState, DaemonStatus, getDaemonStatus } from './daemonClient';
+import { LastKind, TerminalHistory, copyLast } from './lastOutput';
 import { announceToDaemon, captureTerminalOutput } from './outputCapture';
 
 /** Tells the daemon a VS Code window can deliver output (it forgets after 5 minutes). */
@@ -14,6 +15,10 @@ const INSTALL_ACTION = 'How to Install';
 const INSTALL_NOW = 'Install';
 const SET_UP_NOW = 'Set Up';
 const DONT_SHOW = "Don't Show Again";
+
+/** Bound to Shift+Alt+C in the terminal (package.json). */
+export const COPY_LAST_OUTPUT = 'clipcmd.copyLastOutput';
+export const COPY_LAST_BOTH = 'clipcmd.copyLastCommandAndOutput';
 
 /** globalState key: the user asked not to be told about a missing or unset-up CLI. */
 const CLI_NOTICE_DISMISSED = 'clipcmd.cliNoticeDismissed';
@@ -39,18 +44,26 @@ export interface ClipcmdApi {
 const STARTABLE: ReadonlySet<DaemonState> = new Set(['not-running', 'stale', 'unreachable', 'invalid-port-file']);
 
 export function activate(context: vscode.ExtensionContext) {
+  // Hooks cannot see command output; VS Code's shell integration can.
+  const history = new TerminalHistory();
+  const copy = (kind: LastKind) => () =>
+    copyLast(history, vscode.window.activeTerminal, kind, {
+      writeText: (text) => vscode.env.clipboard.writeText(text),
+      status: (message) => vscode.window.setStatusBarMessage(message, 4000),
+    });
   context.subscriptions.push(
     vscode.commands.registerCommand('clipcmd.checkDaemon', checkDaemon),
-    vscode.commands.registerCommand('clipcmd.startDaemon', startDaemon)
+    vscode.commands.registerCommand('clipcmd.startDaemon', startDaemon),
+    vscode.commands.registerCommand(COPY_LAST_OUTPUT, copy('output')),
+    vscode.commands.registerCommand(COPY_LAST_BOTH, copy('both'))
   );
-
-  // Hooks cannot see command output; VS Code's shell integration can.
-  context.subscriptions.push(captureTerminalOutput({ window: vscode.window }));
+  context.subscriptions.push(captureTerminalOutput({ window: vscode.window, history }));
   announceToDaemon();
   const timer = setInterval(announceToDaemon, ANNOUNCE_INTERVAL_MS);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
 
   void allowClipcmdLinks();
+  void handleCopyKeyInTerminal();
 
   // This extension is one half of clipcmd: say so when the other half is missing
   void checkCli(context.globalState);
@@ -119,6 +132,23 @@ export async function allowClipcmdLinks(): Promise<void> {
     await config.update('allowedLinkSchemes', [...schemes, 'clipcmd'], vscode.ConfigurationTarget.Global);
   } catch {
     // Settings not writable (e.g. policy); VS Code will ask on the first click instead.
+  }
+}
+
+/**
+ * The terminal sends key presses to the shell, except for commands listed in
+ * terminal.integrated.commandsToSkipShell; add Copy Last Output once, so its
+ * Shift+Alt+C works while the terminal has focus. Not if the user removed it
+ * there (a "-clipcmd.copyLastOutput" entry).
+ */
+export async function handleCopyKeyInTerminal(): Promise<void> {
+  const config = vscode.workspace.getConfiguration('terminal.integrated');
+  const user = config.inspect<string[]>('commandsToSkipShell')?.globalValue ?? [];
+  if (user.includes(COPY_LAST_OUTPUT) || user.includes(`-${COPY_LAST_OUTPUT}`)) return;
+  try {
+    await config.update('commandsToSkipShell', [...user, COPY_LAST_OUTPUT], vscode.ConfigurationTarget.Global);
+  } catch {
+    // Settings not writable (e.g. policy); the command still works from the Command Palette.
   }
 }
 

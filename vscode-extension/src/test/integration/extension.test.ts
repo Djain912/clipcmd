@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { DaemonStatus } from '../../daemonClient';
-import { checkCli } from '../../extension';
+import { checkCli, COPY_LAST_BOTH, COPY_LAST_OUTPUT } from '../../extension';
 import type { ClipcmdApi, StartResult } from '../../extension';
 
 const EXTENSION_ID = 'djain912.clipcmd';
@@ -184,6 +184,14 @@ suite('clipcmd extension (in VS Code)', () => {
     assert.ok(schemes.includes('https') && schemes.includes('vscode'));
   });
 
+  test('lets Shift+Alt+C reach Copy Last Output while the terminal has focus', async () => {
+    const read = () =>
+      vscode.workspace.getConfiguration('terminal.integrated').inspect<string[]>('commandsToSkipShell')?.globalValue ?? [];
+    const deadline = Date.now() + 10000;
+    while (!read().includes(COPY_LAST_OUTPUT) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(read(), [COPY_LAST_OUTPUT]);
+  });
+
   test("sends each command's output from a real terminal to the daemon", async function () {
     this.timeout(90000);
     const received: Array<{ url: string; body: string }> = [];
@@ -236,6 +244,21 @@ suite('clipcmd extension (in VS Code)', () => {
       assert.equal(query.get('cmd'), command);
       assert.equal(query.get('sid'), String(await terminal.processId));
       assert.equal(output.body, 'progress 100%\nsecond line');
+
+      // Copy Last Output copies the same text from the active terminal (the
+      // real clipboard: what was on it is put back afterwards)
+      const saved = await vscode.env.clipboard.readText();
+      try {
+        terminal.show();
+        const active = Date.now() + 10000;
+        while (vscode.window.activeTerminal !== terminal && Date.now() < active) await new Promise((r) => setTimeout(r, 100));
+        assert.equal(await vscode.commands.executeCommand(COPY_LAST_OUTPUT), true);
+        assert.equal(await vscode.env.clipboard.readText(), 'progress 100%\nsecond line');
+        assert.equal(await vscode.commands.executeCommand(COPY_LAST_BOTH), true);
+        assert.equal(await vscode.env.clipboard.readText(), `$ ${command}\nprogress 100%\nsecond line`);
+      } finally {
+        await vscode.env.clipboard.writeText(saved);
+      }
     } finally {
       terminal.dispose();
       removeFromPowerShellHistory(command);
@@ -247,8 +270,11 @@ suite('clipcmd extension (in VS Code)', () => {
     const contributed = extension.packageJSON.contributes.commands as Array<{ command: string; category?: string }>;
     assert.deepEqual(
       contributed.map((c) => `${c.category}: ${c.command}`),
-      [`clipcmd: ${COMMAND}`, `clipcmd: ${START_COMMAND}`]
+      [`clipcmd: ${COMMAND}`, `clipcmd: ${START_COMMAND}`, `clipcmd: ${COPY_LAST_OUTPUT}`, `clipcmd: ${COPY_LAST_BOTH}`]
     );
+    assert.deepEqual(extension.packageJSON.contributes.keybindings, [
+      { command: COPY_LAST_OUTPUT, key: 'shift+alt+c', when: 'terminalFocus' },
+    ]);
     const settings = extension.packageJSON.contributes.configuration.properties;
     // A workspace must not be able to choose what "Start Daemon" runs
     assert.equal(settings['clipcmd.cliPath'].scope, 'machine');

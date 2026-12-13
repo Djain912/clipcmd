@@ -81,6 +81,23 @@ Something not working? Run `clipcmd doctor`: it checks everything and says how t
 
 Where output is not captured, only `[COPY CMD]` and `[+]` are shown, and the terminal says once how to enable the others.
 
+**Did it work?** The button line starts with a green **✓** when the command succeeded and a red **✗ exit 1** (its exit code) when it failed. `"exitMarker": false` turns this off; `NO_COLOR` keeps the marker but drops the colors.
+
+```
+✗ exit 1 [COPY CMD] [COPY OUTPUT] [COPY BOTH] [+]
+```
+
+**Copy without the mouse: Alt+Shift+C** copies the output of the last command that printed something — commands like `cd` that print nothing are skipped — while you keep typing. It works in PowerShell (with PSReadLine), bash, zsh and fish, in every terminal; in VS Code the clipcmd extension handles it (**clipcmd: Copy Last Output**, and **clipcmd: Copy Last Command and Output** in the Command Palette). zsh shows what it copied under the prompt, the other shells ring the bell when there is nothing to copy. On macOS, Option+Shift+C types `Ç` unless your terminal sends Option as Meta (iTerm2: Profiles → Keys; Terminal: "Use Option as Meta key").
+
+clipcmd leaves the key alone when you have bound it yourself, and in vi mode (where Esc C changes the rest of the line). `"copyKey": false` or `CLIPCMD_COPY_KEY=0` turns it off. To use another key, bind clipcmd's function after the clipcmd block in your shell config (`output` can be `both` for `$ command` and its output, or `cmd`):
+
+| Shell | Binding (Ctrl+X then C as an example) |
+|-------|---------|
+| PowerShell | `Set-PSReadLineKeyHandler -Chord 'Ctrl+x,c' -ScriptBlock { __Clipcmd-CopyLast 'output' }` |
+| bash | `bind -x '"\C-xc": _clipcmd_copy_last output'` |
+| zsh | `bindkey '^Xc' clipcmd-copy-last-output` (or `clipcmd-copy-last-both`, `clipcmd-copy-last-cmd`) |
+| fish | `bind \cxc '_clipcmd_copy_last output'` (fish 4: `bind ctrl-x,c ...`) |
+
 **Collect several commands with `[+]`.** Ctrl+click `[+]` after each command you want. Every click puts the whole collection on the clipboard right away, oldest command first:
 
 ```
@@ -204,7 +221,9 @@ Settings live in `~/.config/clipcmd/config.json` (on Windows: `C:\Users\<you>\.c
   "maxOutputBytes": 1048576,
   "links": "auto",
   "autoShell": true,
-  "copyFeedback": true
+  "copyFeedback": true,
+  "exitMarker": true,
+  "copyKey": true
 }
 ```
 
@@ -216,8 +235,10 @@ Settings live in `~/.config/clipcmd/config.json` (on Windows: `C:\Users\<you>\.c
 | `links`          | `"auto"`  | `"clipcmd"`: silent `clipcmd://` links; `"http"`: browser links; `"auto"`: `clipcmd://` when the handler is registered. |
 | `autoShell`      | `true`    | Run interactive terminal sessions inside `clipcmd shell` for output capture. |
 | `copyFeedback`   | `true`    | Confirm each click: a "✓ Copied" tag next to the mouse pointer on Windows, a notification on macOS and Linux. |
+| `exitMarker`     | `true`    | Start the button line with ✓ (the command succeeded) or ✗ exit N (it failed). |
+| `copyKey`        | `true`    | Bind Alt+Shift+C in the shell hooks to copy the last output. |
 
-Missing, corrupt or invalid values fall back to the defaults (with a warning in the log). `links` applies to each new command, `autoShell` to each new terminal, the others when the daemon starts (`clipcmd stop` then `clipcmd start`).
+Missing, corrupt or invalid values fall back to the defaults (with a warning in the log). `links` applies to each new command, `autoShell` and `copyKey` to each new terminal, the others when the daemon starts (`clipcmd stop` then `clipcmd start`).
 
 The daemon writes its port to `~/.config/clipcmd/port` (as `port:pid`) and logs to `~/.config/clipcmd/daemon.log` (rotated at 1 MB).
 
@@ -229,6 +250,8 @@ Environment variables:
 | `CLIPCMD_AUTOSHELL` | `0` turns automatic `clipcmd shell` off; `1` forces it (outside VS Code). |
 | `CLIPCMD_AUTOSTART` | `0` stops the hooks from starting the daemon. |
 | `CLIPCMD_COPY_FEEDBACK` | `0` turns the "Copied" confirmation off (read when the daemon starts). |
+| `CLIPCMD_COPY_KEY` | `0` stops the hooks from binding Alt+Shift+C. |
+| `NO_COLOR` | Any value prints the ✓ / ✗ marker without colors (read when the daemon starts). |
 | `CLIPCMD_POWERSHELL_PROFILE` | Makes `clipcmd init` / `uninstall` use this PowerShell profile file. |
 
 `clipcmd init` edits shell config files in place and keeps their encoding (UTF-8, UTF-8 with BOM, UTF-16 as written by Windows PowerShell's `>`, or legacy code pages) byte-for-byte outside the clipcmd block.

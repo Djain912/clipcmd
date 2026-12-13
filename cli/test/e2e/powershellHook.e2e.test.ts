@@ -81,7 +81,12 @@ for (const edition of EDITIONS) {
     async function runPs(
       profile: string,
       commands: string[],
-      options: { env?: Record<string, string>; vscode?: boolean } = {}
+      options: {
+        env?: Record<string, string>;
+        vscode?: boolean;
+        /** Runs after the commands, before `exit` is typed. */
+        beforeExit?: (term: import('node-pty').IPty, screen: () => string) => Promise<void>;
+      } = {}
     ): Promise<{ screen: string; ms: number[] }> {
       const profileFile = path.join(home, 'profile.ps1');
       fs.writeFileSync(profileFile, PS_TEST_PRELUDE + profile, 'latin1');
@@ -112,6 +117,7 @@ for (const edition of EDITIONS) {
           await waitFor(() => prompts() > before, 20000);
           ms.push(Date.now() - started);
         }
+        if (options.beforeExit) await options.beforeExit(term, () => screen);
         term.write('exit\r');
         await waitFor(() => exited, 15000);
       } catch (err) {
@@ -262,6 +268,84 @@ for (const edition of EDITIONS) {
         env: { CLIPCMD_SESSION: 'ps-session' },
       });
       expect(daemon.ringBuffer.getAll()[0].output).toBe('captured');
+    }, 120000);
+
+    describe('Alt+Shift+C (copy the last output)', () => {
+      const ALT_SHIFT_C = '\x1bC'; // as VS Code's terminal (xterm.js) sends it
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      /** Key by key off Windows, where a burst of typed-ahead keys can garble the line (see hookAutoStart). */
+      const type = async (term: import('node-pty').IPty, text: string) => {
+        if (process.platform === 'win32') return term.write(text);
+        for (const ch of text) {
+          term.write(ch);
+          await sleep(25);
+        }
+      };
+      /** A session that captures output, like `clipcmd shell`: commands append to its log. */
+      const sessionLog = (sid: string) => {
+        const file = path.join(dir, 'sessions', `${sid}.log`);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, '');
+        return file;
+      };
+
+      it('copies the last output, skipping a command that printed nothing, and keeps the line being typed', async () => {
+        const file = sessionLog('ps-key');
+        await runPs(PROMPT + HOOK, [`[IO.File]::AppendAllText('${file}', 'captured output')`, 'Set-Location .'], {
+          env: { CLIPCMD_SESSION: 'ps-key' },
+          beforeExit: async (term, screen) => {
+            try {
+              await type(term, 'Write-Out');
+              await sleep(300);
+              term.write(ALT_SHIFT_C);
+              await waitFor(() => daemon.clipboard.last === 'captured output', 10000);
+              const before = daemon.ringBuffer.size;
+              await type(term, 'put typed\r');
+              await waitFor(() => daemon.ringBuffer.size > before, 10000);
+            } catch (err) {
+              throw withScreen(err, screen());
+            }
+          },
+        });
+        expect(daemon.clipboard.writes).toEqual(['captured output']);
+        expect(blocks().at(-1)).toEqual(['Write-Output typed', 0]);
+      }, 120000);
+
+      it('leaves a key the user bound alone, and can be turned off', async () => {
+        const file = sessionLog('ps-key2');
+        const flag = path.join(home, 'mine.txt');
+        const own = `Set-PSReadLineKeyHandler -Chord 'Alt+Shift+C' -ScriptBlock { [IO.File]::WriteAllText('${flag}', 'mine') }\n`;
+        const press = async (term: import('node-pty').IPty) => {
+          await sleep(300);
+          term.write(ALT_SHIFT_C);
+          await sleep(1500);
+          // Unbound, PSReadLine types the key's character: clear the line for `exit`
+          term.write('\x03');
+          await sleep(500);
+        };
+        await runPs(PROMPT + own + HOOK, [`[IO.File]::AppendAllText('${file}', 'out')`], {
+          env: { CLIPCMD_SESSION: 'ps-key2' },
+          beforeExit: press,
+        });
+        expect(fs.readFileSync(flag, 'utf8')).toBe('mine');
+        await runPs(PROMPT + HOOK, [`[IO.File]::AppendAllText('${file}', 'out')`], {
+          env: { CLIPCMD_SESSION: 'ps-key2', CLIPCMD_COPY_KEY: '0' },
+          beforeExit: press,
+        });
+        fs.writeFileSync(path.join(dir, 'config.json'), '{ "copyKey": false }');
+        await runPs(PROMPT + HOOK, [`[IO.File]::AppendAllText('${file}', 'out')`], {
+          env: { CLIPCMD_SESSION: 'ps-key2' },
+          beforeExit: press,
+        });
+        expect(daemon.clipboard.writes).toEqual([]);
+      }, 180000);
+    });
+
+    it('prints the exit marker as Unicode, even in a legacy console code page', async () => {
+      const { screen } = await runPs(PROMPT + HOOK, ['Write-Output fine', exitWith(4)]);
+      const text = stripAnsi(screen);
+      expect(text).toContain('\u2713 [COPY CMD]');
+      expect(text).toContain('\u2717 exit 4 [COPY CMD]');
     }, 120000);
 
     it('does nothing in non-interactive PowerShell (scripts, -Command)', () => {

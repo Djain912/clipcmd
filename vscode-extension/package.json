@@ -52,6 +52,23 @@
         "command": "clipcmd.startDaemon",
         "title": "Start Daemon",
         "category": "clipcmd"
+      },
+      {
+        "command": "clipcmd.copyLastOutput",
+        "title": "Copy Last Output",
+        "category": "clipcmd"
+      },
+      {
+        "command": "clipcmd.copyLastCommandAndOutput",
+        "title": "Copy Last Command and Output",
+        "category": "clipcmd"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "clipcmd.copyLastOutput",
+        "key": "shift+alt+c",
+        "when": "terminalFocus"
       }
     ],
     "configuration": {

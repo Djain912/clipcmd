@@ -4,6 +4,7 @@ import * as http from 'node:http';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { TerminalHistory } from '../../lastOutput';
 import { announceToDaemon, captureTerminalOutput, cleanTerminalOutput } from '../../outputCapture';
 
 const ESC = '\x1b';
@@ -33,6 +34,14 @@ suite('cleanTerminalOutput', () => {
     assert.equal(cleanTerminalOutput('[COPY CMD] [+]\r\nreal output\r\n'), '[COPY CMD] [+]\nreal output');
   });
 
+  test('drops a button line that starts with the exit marker', () => {
+    assert.equal(cleanTerminalOutput(`out\r\n${ESC}[32m\u2713${ESC}[39m ${BUTTONS}`), 'out');
+    assert.equal(cleanTerminalOutput(`out\r\n${ESC}[31m\u2717 exit 127${ESC}[39m ${BUTTONS}`), 'out');
+    // A console without the glyph shows a substitute
+    assert.equal(cleanTerminalOutput('out\r\n? exit 1 [COPY CMD] [+]\r\n'), 'out');
+    assert.equal(cleanTerminalOutput('out\r\nok exit 1 [COPY CMD] [+]\r\n'), 'out\nok exit 1 [COPY CMD] [+]');
+  });
+
   test('carriage returns overwrite the line: progress bars keep their final state', () => {
     assert.equal(cleanTerminalOutput('progress 10%\rprogress 55%\rprogress 100%\r\ndone\r\n'), 'progress 100%\ndone');
     assert.equal(cleanTerminalOutput('abcdef\rXY\n'), 'XYcdef');
@@ -59,16 +68,20 @@ suite('captureTerminalOutput', () => {
           return { dispose: () => (listener = undefined) };
         },
       },
-      start: (cmd: string, chunks: string[], pid: number | 'none' = 4242) =>
-        listener?.({
-          terminal: { processId: Promise.resolve(pid === 'none' ? undefined : pid) },
+      /** Runs a command in a new fake terminal; resolves to that terminal once handled. */
+      start: async (cmd: string, chunks: string[], pid: number | 'none' = 4242) => {
+        const terminal = { processId: Promise.resolve(pid === 'none' ? undefined : pid) };
+        await listener?.({
+          terminal,
           execution: {
             commandLine: { value: cmd },
             read: async function* () {
               for (const chunk of chunks) yield chunk;
             },
           },
-        }),
+        });
+        return terminal;
+      },
     };
   }
 
@@ -81,6 +94,15 @@ suite('captureTerminalOutput', () => {
     await fake.start('   ', ['x']); // no command line: nothing to attach to
     await fake.start('ls', ['a\r\n'], 'none');
     assert.deepEqual(sent[1], [undefined, 'ls', 'a']);
+    disposable.dispose();
+  });
+
+  test('remembers the newest output of each terminal for Copy Last Output', async () => {
+    const fake = fakeWindow();
+    const history = new TerminalHistory();
+    const disposable = captureTerminalOutput({ window: fake.window as never, send: () => {}, history });
+    const terminal = await fake.start('npm test', ['FAIL a.test.ts\r\n', BUTTONS]);
+    assert.deepEqual(history.latest(terminal as object), { command: 'npm test', output: 'FAIL a.test.ts' });
     disposable.dispose();
   });
 });
@@ -122,7 +144,8 @@ suite('talking to the daemon', () => {
   test('announces the VS Code extension', async () => {
     announceToDaemon();
     await waitForRequests(1);
-    assert.deepEqual(requests, [{ method: 'GET', url: '/client?kind=vscode', body: '' }]);
+    // marker=1: this version recognizes button lines with the exit marker
+    assert.deepEqual(requests, [{ method: 'GET', url: '/client?kind=vscode&marker=1', body: '' }]);
   });
 
   test('POSTs captured output with the command and session', async () => {

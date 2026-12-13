@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Shift+Alt+C copies the last output** of the active terminal (**clipcmd: Copy Last Output**); **clipcmd: Copy Last Command and Output** copies `$ command` and its output. The extension adds the command to `terminal.integrated.commandsToSkipShell` once, so the key reaches VS Code in every shell.
+- Recognizes clipcmd's button line with the new ✓ / ✗ exit marker, so the marker is never copied as part of the output.
+
 ## 0.0.3 — 2026-10-05
 
 - The extension points out the missing half: when VS Code starts without the clipcmd npm package, a notification offers to install it (`npm install -g clipcmd` and `clipcmd init` in a new terminal); when the package is installed but not set up for a shell, it offers to run `clipcmd init`. "Don't Show Again" turns it off.

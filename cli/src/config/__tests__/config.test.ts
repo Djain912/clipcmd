@@ -121,6 +121,8 @@ describe('ConfigManager', () => {
           links: fc.constantFrom('auto' as const, 'clipcmd' as const, 'http' as const),
           autoShell: fc.boolean(),
           copyFeedback: fc.boolean(),
+          exitMarker: fc.boolean(),
+          copyKey: fc.boolean(),
         }),
         (config: ClipCmdConfig) => {
           ConfigManager.save(config);

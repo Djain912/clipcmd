@@ -8,7 +8,20 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writePortFile } from '../../src/config/portFile';
-import { findShell, makeTempDir, removeDir, REPO_ROOT, runInTerminal, startTestDaemon, TestDaemon, tryLoadNodePty } from '../helpers';
+import {
+  answerTerminalQueries,
+  findShell,
+  makeTempDir,
+  removeDir,
+  REPO_ROOT,
+  runInTerminal,
+  startTestDaemon,
+  stripAnsi,
+  TestDaemon,
+  tryLoadNodePty,
+  waitFor,
+  withScreen,
+} from '../helpers';
 
 const pty = tryLoadNodePty();
 /** fish reads commands interactively (and fires its preexec events) only from a terminal. */
@@ -88,6 +101,86 @@ for (const shell of SHELLS) {
       const out = await run('echo hi');
       expect(out).not.toContain('[COPY CMD]');
       expect(out).not.toMatch(/curl|error/i);
+    });
+
+    describe.skipIf(!pty)('Alt+Shift+C (copy the last output)', () => {
+      const ALT_SHIFT_C = '\x1bC';
+      const commands = () =>
+        daemon.ringBuffer
+          .getAll()
+          .map((b) => b.command)
+          .filter((c) => c !== 'exit');
+      /** A session that captures output, like `clipcmd shell`: commands append to its log. */
+      const sessionLog = (sid: string) => {
+        const file = path.join(dir, 'sessions', `${sid}.log`);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, '');
+        return file;
+      };
+      /** In a terminal: on a pipe, zsh has no line editor and fish no key bindings. */
+      async function typed(lines: string[], options: { env?: Record<string, string>; before?: string } = {}) {
+        const hook = fs.readFileSync(path.join(REPO_ROOT, 'hooks', shell.hook), 'utf8');
+        // zsh starts in vi mode when EDITOR is vi; the key is bound in emacs mode
+        const prompt = shell.name === 'fish' ? FISH_PROMPT : "PROMPT='READY> '\nbindkey -e\n";
+        fs.writeFileSync(path.join(home, shell.rc), prompt + (options.before ?? '') + hook);
+        const env = {
+          ...process.env,
+          HOME: home,
+          ZDOTDIR: home,
+          XDG_CONFIG_HOME: path.join(home, '.config'),
+          CLIPCMD_CONFIG_DIR: dir,
+          ...options.env,
+        } as Record<string, string>;
+        // One line per prompt, as a person types: a key binding only runs in the line editor
+        const term = pty!.spawn(shell.bin as string, [...shell.args], { name: 'xterm-256color', cols: 120, rows: 30, cwd: home, env });
+        const stopAnswering = answerTerminalQueries(term, 120, 30);
+        let output = '';
+        let exited = false;
+        term.onData((data) => (output += data));
+        term.onExit(() => (exited = true));
+        const prompts = () => stripAnsi(output).split('READY>').length - 1;
+        try {
+          for (const [i, line] of [...lines, 'exit'].entries()) {
+            await waitFor(() => exited || prompts() > i, 20000);
+            term.write(`${line}\r`);
+          }
+          await waitFor(() => exited, 20000);
+        } catch (err) {
+          throw withScreen(err, output);
+        } finally {
+          if (!exited) term.kill();
+          stopAnswering();
+        }
+        return output;
+      }
+
+      it('copies the last output, skipping a command that printed nothing, and keeps the line being typed', async () => {
+        const log = sessionLog('k');
+        const out = await typed([`printf 'captured output' >> '${log}'`, 'cd .', `echo typ${ALT_SHIFT_C}ed`], {
+          env: { CLIPCMD_SESSION: 'k' },
+        });
+        expect(daemon.clipboard.writes).toEqual(['captured output']);
+        expect(commands().at(-1)).toBe('echo typed');
+        // zsh says what it copied under the prompt
+        if (shell.name === 'zsh') expect(stripAnsi(out)).toContain('clipcmd: Copied output of printf');
+      });
+
+      it('leaves a key the user bound alone, and can be turned off', async () => {
+        const log = sessionLog('k2');
+        const lines = [`printf 'out' >> '${log}'`, `echo x${ALT_SHIFT_C}`];
+        const env = { CLIPCMD_SESSION: 'k2' };
+        // (fish 4 names the key alt-C, like the hook does there)
+        const own =
+          shell.name === 'fish'
+            ? "if test (string replace -r '\\..*' '' -- $version) -ge 4; bind alt-C 'commandline -i USERKEY'; else; bind \\eC 'commandline -i USERKEY'; end\n"
+            : "bindkey -s '^[C' USERKEY\n";
+        await typed(lines, { env, before: own });
+        expect(commands().at(-1)).toBe('echo xUSERKEY');
+        await typed(lines, { env: { ...env, CLIPCMD_COPY_KEY: '0' } });
+        fs.writeFileSync(path.join(dir, 'config.json'), '{ "copyKey": false }');
+        await typed(lines, { env });
+        expect(daemon.clipboard.writes).toEqual([]);
+      });
     });
 
     it('uses CLIPCMD_SESSION for output capture', async () => {

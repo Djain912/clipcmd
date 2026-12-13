@@ -22,6 +22,13 @@ export interface ClipCmdConfig {
    * a notification on macOS and Linux.
    */
   copyFeedback: boolean;
+  /** Start the button line with ✓ (success) or ✗ exit N (failure). */
+  exitMarker: boolean;
+  /**
+   * Bind Alt+Shift+C in the shell hooks to copy the output of the terminal's
+   * last command (read by the hooks when a shell starts).
+   */
+  copyKey: boolean;
 }
 
 export const DEFAULT_CONFIG: ClipCmdConfig = {
@@ -31,6 +38,8 @@ export const DEFAULT_CONFIG: ClipCmdConfig = {
   links: 'auto',
   autoShell: true,
   copyFeedback: true,
+  exitMarker: true,
+  copyKey: true,
 };
 
 type Rule =
@@ -45,6 +54,8 @@ const RULES: Record<keyof ClipCmdConfig, Rule> = {
   links: { kind: 'enum', values: ['auto', 'clipcmd', 'http'] },
   autoShell: { kind: 'bool' },
   copyFeedback: { kind: 'bool' },
+  exitMarker: { kind: 'bool' },
+  copyKey: { kind: 'bool' },
 };
 
 function isValid(rule: Rule, value: unknown): boolean {

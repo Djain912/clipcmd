@@ -1,9 +1,20 @@
 import * as http from 'node:http';
 import type * as vscode from 'vscode';
 import { getDaemonPortInfo } from './daemonClient';
+import type { TerminalHistory } from './lastOutput';
 
-/** The button line the clipcmd hooks print after each command (and the one-time hint). */
-const CLIPCMD_LINE = /^(\[COPY CMD\]( \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]|clipcmd: .*)\s*$/;
+/**
+ * The button line the clipcmd hooks print after each command, with or
+ * without the exit marker (✓, ✗ exit 1), and the one-time hint. The same
+ * pattern as BUTTONS_LINE in the CLI (cli/src/daemon/osc8.ts).
+ */
+const CLIPCMD_LINE = /^((?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]|clipcmd: .*)\s*$/;
+
+/**
+ * Announces the extension; `marker=1` tells the daemon this version
+ * recognizes button lines that start with the exit marker.
+ */
+export const CLIENT_PATH = '/client?kind=vscode&marker=1';
 
 /** Keep at most this much output per command. */
 const MAX_OUTPUT_CHARS = 1024 * 1024;
@@ -67,7 +78,7 @@ function postOutput(sid: string | undefined, cmd: string, text: string): void {
 export function announceToDaemon(): void {
   const info = getDaemonPortInfo();
   if (!info) return;
-  const req = http.get({ host: '127.0.0.1', port: info.port, path: '/client?kind=vscode', agent: false, timeout: 2000 }, (res) =>
+  const req = http.get({ host: '127.0.0.1', port: info.port, path: CLIENT_PATH, agent: false, timeout: 2000 }, (res) =>
     res.resume()
   );
   req.on('error', () => {});
@@ -77,6 +88,8 @@ export function announceToDaemon(): void {
 export interface CaptureDeps {
   window: Pick<typeof vscode.window, 'onDidStartTerminalShellExecution'>;
   send?: (sid: string | undefined, cmd: string, text: string) => void;
+  /** Remembers each terminal's newest output for "Copy Last Output". */
+  history?: TerminalHistory;
 }
 
 /**
@@ -84,7 +97,7 @@ export interface CaptureDeps {
  * to the daemon, which attaches it to the matching command so [COPY OUTPUT]
  * and [COPY BOTH] work in VS Code's terminal.
  */
-export function captureTerminalOutput({ window, send = postOutput }: CaptureDeps): vscode.Disposable {
+export function captureTerminalOutput({ window, send = postOutput, history }: CaptureDeps): vscode.Disposable {
   return window.onDidStartTerminalShellExecution(async (event) => {
     // read() must be called right away so no output is missed
     const stream = event.execution.read();
@@ -101,6 +114,7 @@ export function captureTerminalOutput({ window, send = postOutput }: CaptureDeps
     if (!cmd) return;
     let text = cleanTerminalOutput(raw);
     if (text.length > MAX_OUTPUT_CHARS) text = text.slice(-MAX_OUTPUT_CHARS);
+    history?.record(event.terminal, cmd, text);
     const pid = await event.terminal.processId;
     send(pid !== undefined ? String(pid) : undefined, cmd, text);
   });

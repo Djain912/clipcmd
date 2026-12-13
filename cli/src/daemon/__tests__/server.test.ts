@@ -374,6 +374,100 @@ describe('DaemonServer HTTP API', () => {
     });
   });
 
+  describe('/copy-last (the keyboard shortcut)', () => {
+    /** Runs a command in a session that captures output (like `clipcmd shell`). */
+    const captured = (cmd: string, output: string, sid = 'k1', exitCode = 0) => runCommand(cmd, { sid, output, exitCode });
+
+    it("copies the newest output of the caller's terminal, skipping commands that printed nothing", async () => {
+      await captured('npm test', 'FAIL src/a.test.ts\n', 'k1', 1);
+      await captured('ls', 'other terminal\n', 'k2');
+      await captured('clear', '');
+      const res = await get('/copy-last?sid=k1&type=output');
+      expect([res.status, res.body]).toEqual([200, 'Copied output of npm test']);
+      expect(d.clipboard.last).toBe('FAIL src/a.test.ts\n');
+      expect((await get('/copy-last?sid=k1')).status).toBe(200); // type defaults to output
+      expect(d.clipboard.last).toBe('FAIL src/a.test.ts\n');
+      await get('/copy-last?sid=k1&type=both');
+      expect(d.clipboard.last).toBe('$ npm test\nFAIL src/a.test.ts\n');
+      // The command itself is always the newest one
+      await get('/copy-last?sid=k1&type=cmd');
+      expect(d.clipboard.last).toBe('clear');
+      await get('/copy-last?sid=k2');
+      expect(d.clipboard.last).toBe('other terminal\n');
+    });
+
+    it('says why there is nothing to copy', async () => {
+      const reason = async (path: string) => {
+        const res = await get(path);
+        expect(res.status).toBe(404);
+        return res.body;
+      };
+      expect(await reason('/copy-last?sid=fresh')).toBe('No command has finished in this terminal yet.');
+      await runCommand('cd src', { sid: 'plain' }); // no clipcmd shell: output is not captured
+      expect(await reason('/copy-last?sid=plain')).toBe('This terminal does not capture command output.');
+      await captured('cd src', '', 'quiet');
+      expect(await reason('/copy-last?sid=quiet&type=both')).toBe('The recent commands in this terminal printed nothing.');
+      expect(d.clipboard.writes).toEqual([]);
+      // ...but the command can still be copied
+      expect((await get('/copy-last?sid=plain&type=cmd')).status).toBe(200);
+      expect(d.clipboard.last).toBe('cd src');
+    });
+
+    it('validates its input', async () => {
+      expect((await get('/copy-last?sid=k1&type=all')).status).toBe(400);
+      expect((await get('/copy-last?sid=../x')).status).toBe(400);
+      expect((await request(d.port, '/copy-last', { method: 'POST' })).status).toBe(405);
+    });
+
+    it('reports a clipboard failure', async () => {
+      await captured('ls', 'a\n');
+      d.clipboard.fail = true;
+      expect((await get('/copy-last?sid=k1')).status).toBe(500);
+    });
+  });
+
+  describe('exit marker', () => {
+    const plain = (body: string) => body.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, '');
+
+    it('starts each button line with ✓ or ✗ exit N', async () => {
+      expect(plain((await runCommand('true', { sid: 's1' })).body)).toMatch(/^\u2713 \[COPY CMD\]/);
+      expect(plain((await runCommand('false', { sid: 's1', exitCode: 1 })).body)).toMatch(/^\u2717 exit 1 \[COPY CMD\]/);
+    });
+
+    it('can be turned off', async () => {
+      const off = await startTestDaemon({ configDir: dir, exitMarker: false });
+      try {
+        await request(off.port, `/start?${qs({ cmd: 'false', pwd: '/', sid: 'o' })}`);
+        const body = (await request(off.port, '/end?exitCode=1&sid=o')).body;
+        expect(plain(body)).toMatch(/^\[COPY CMD\] \[\+\]/);
+      } finally {
+        await off.stop();
+      }
+    });
+
+    it('is left out in VS Code while an extension that does not know it checks in', async () => {
+      let now = 1_000_000;
+      const vs = await startTestDaemon({ configDir: dir, now: () => now });
+      try {
+        const line = async (term?: string) => {
+          await request(vs.port, `/start?${qs({ cmd: 'ls', pwd: '/', sid: 'v', ...(term ? { term } : {}) })}`);
+          return plain((await request(vs.port, '/end?exitCode=0&sid=v')).body);
+        };
+        expect(await line('vscode')).toMatch(/^\u2713 /); // no extension at all: nothing is captured
+        await request(vs.port, '/client?kind=vscode'); // clipcmd extension 0.0.3 or older
+        expect(await line('vscode')).toMatch(/^\[COPY CMD\]/);
+        expect(await line()).toMatch(/^\u2713 /); // other terminals are not affected
+        await request(vs.port, '/client?kind=vscode&marker=1');
+        expect(await line('vscode')).toMatch(/^\[COPY CMD\]/); // the old one may still be around
+        now += 6 * 60 * 1000;
+        await request(vs.port, '/client?kind=vscode&marker=1');
+        expect(await line('vscode')).toMatch(/^\u2713 \[COPY CMD\] \[COPY OUTPUT\]/);
+      } finally {
+        await vs.stop();
+      }
+    });
+  });
+
   describe('/select and /copy-selected', () => {
     it('[+] collects blocks and puts the whole collection on the clipboard right away', async () => {
       await runCommand('first', { output: 'one' });
@@ -639,6 +733,23 @@ describe('copy confirmation', () => {
       'Removed: 1 command left',
       'Collected: 2 commands copied',
       'Copied 2 commands',
+    ]);
+  });
+
+  it('names the command the keyboard shortcut copied from', async () => {
+    fs.mkdirSync(d.sessionsDir, { recursive: true });
+    fs.writeFileSync(path.join(d.sessionsDir, 'k.log'), '');
+    await request(d.port, `/start?${qs({ cmd: 'npm   run build --workspace packages/some-long-package-name', pwd: '/', sid: 'k' })}`);
+    fs.appendFileSync(path.join(d.sessionsDir, 'k.log'), 'error TS2304\n');
+    await request(d.port, '/end?exitCode=2&sid=k');
+    await request(d.port, '/copy-last?sid=k');
+    await request(d.port, '/copy-last?sid=k&type=both');
+    await request(d.port, '/copy-last?sid=k&type=cmd');
+    await request(d.port, '/copy-last?sid=nobody');
+    expect(confirmed).toEqual([
+      'Copied output: npm run build --workspace packages/some\u2026',
+      'Copied command + output: npm run build --workspace packages/some\u2026',
+      'Copied command: npm run build --workspace packages/some\u2026',
     ]);
   });
 

@@ -50,6 +50,8 @@ Every developer has copied a command and its output into an issue, a chat or a d
 - **`[COPY BOTH]`** — `$ command` and its output, ready to paste
 - **`[+]`** — collect several commands and their output into one clipboard entry
 
+The line starts with a green **✓** or a red **✗ exit 1**, so you can see at a glance which command failed, and **Alt+Shift+C** copies the last output without touching the mouse.
+
 Works in **PowerShell** (5.1 and 7), **bash** (including Git Bash), **zsh** and **fish** on **Windows, macOS and Linux** — in Windows Terminal, VS Code, iTerm2, GNOME Terminal, WezTerm, kitty and any other terminal with [clickable links](cli/README.md#terminal-compatibility).
 
 ## Quick start

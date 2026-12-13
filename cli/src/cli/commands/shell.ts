@@ -20,6 +20,8 @@ import { getSessionsDir } from '../../config/paths';
 import { loadNodePty } from '../../shared/nodePty';
 import { ensureDaemon, isStoppedByUser } from './start';
 import { readPortFile } from '../../config/portFile';
+// The button line the hooks print after each command
+import { BUTTONS_LINE } from '../../daemon/osc8';
 import {
   getWindowsAncestorNames,
   parseShell,
@@ -112,9 +114,6 @@ export function shellArgs(file: string, login = false): string[] {
   return login && shell ? ['-l'] : [];
 }
 
-/** The button line the hooks print after each command (see daemon/osc8.ts). */
-const BUTTONS_LINE = /^\[COPY CMD\]( \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]\s*$/;
-
 /**
  * Text of buffer lines [first, end) as displayed: wrapped rows are joined
  * into one line, trailing spaces trimmed, blank lines at either end dropped.
@@ -136,11 +135,30 @@ export function extractText(term: Terminal, first: number, end: number, skipFirs
   return lines.join('\n');
 }
 
-/** Index of the last button line in [first, end), or -1. */
+/**
+ * First row of the last button line in [first, end), or -1. A narrow
+ * terminal wraps the button line over several rows; they are read as one.
+ */
 export function findButtonsLine(term: Terminal, first: number, end: number): number {
   const buffer = term.buffer.normal;
+  let text = '';
+  let continued = false; // the row below continues this one
   for (let y = end - 1; y >= Math.max(0, first); y--) {
-    if (BUTTONS_LINE.test(buffer.getLine(y)?.translateToString(true) ?? '')) return y;
+    const line = buffer.getLine(y);
+    if (!line) {
+      text = '';
+      continued = false;
+      continue;
+    }
+    // Only the last row of a line may end in trailing spaces that are not part of it
+    text = line.translateToString(!continued) + text;
+    if (line.isWrapped) {
+      continued = true;
+      continue;
+    }
+    if (BUTTONS_LINE.test(text)) return y;
+    text = '';
+    continued = false;
   }
   return -1;
 }

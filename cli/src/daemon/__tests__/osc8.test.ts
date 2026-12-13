@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fc from 'fast-check';
-import { buildButtonsString, buildOsc8Button, linkFor, printButtons } from '../osc8';
+import { buildButtonsString, buildOsc8Button, BUTTONS_LINE, exitMarker, linkFor, printButtons } from '../osc8';
 import type { Block } from '../ringBuffer';
 
 const block: Block = {
@@ -63,6 +63,58 @@ describe('OSC 8 buttons', () => {
       '[COPY CMD]',
       '[+]',
     ]);
+  });
+
+  it('starts the line with a colored exit marker: green ✓ or red ✗ exit N', () => {
+    expect(buildButtonsString(block, 1, { color: true }).startsWith('\x1b[32m\u2713\x1b[39m \x1b]8;;')).toBe(true);
+    const failed = buildButtonsString({ ...block, exitCode: 2 }, 1, { color: true });
+    expect(failed.startsWith('\x1b[31m\u2717 exit 2\x1b[39m \x1b]8;;')).toBe(true);
+    expect(buildButtonsString({ ...block, exitCode: -1 }, 1, { color: false }).startsWith('\u2717 exit -1 \x1b]8;;')).toBe(true);
+    // Unknown exit code, or the marker turned off: the line starts with the first button
+    expect(buildButtonsString({ ...block, exitCode: null }, 1).startsWith('\x1b]8;;')).toBe(true);
+    expect(buildButtonsString(block, 1, { marker: false }).startsWith('\x1b]8;;')).toBe(true);
+    expect(links(buildButtonsString({ ...block, exitCode: 1 }, 1)).map(([label]) => label)).toEqual([
+      '[COPY CMD]',
+      '[COPY OUTPUT]',
+      '[COPY BOTH]',
+      '[+]',
+    ]);
+  });
+
+  it('leaves the marker uncolored when NO_COLOR is set', () => {
+    const saved = process.env.NO_COLOR;
+    try {
+      process.env.NO_COLOR = '1';
+      expect(buildButtonsString(block, 1).startsWith('\u2713 \x1b]8;;')).toBe(true);
+      process.env.NO_COLOR = '';
+      expect(buildButtonsString(block, 1).startsWith('\x1b[32m')).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = saved;
+    }
+  });
+
+  it('exitMarker() for success, failure and an unknown exit code', () => {
+    expect(exitMarker(0, false)).toBe('\u2713 ');
+    expect(exitMarker(130, false)).toBe('\u2717 exit 130 ');
+    expect(exitMarker(null, true)).toBe('');
+  });
+
+  it('BUTTONS_LINE recognizes every button line as displayed, and nothing else', () => {
+    const displayed = (line: string) => line.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\n$/, '');
+    for (const exitCode of [0, 1, 255, null]) {
+      for (const withOutput of [true, false]) {
+        for (const marker of [true, false]) {
+          expect(BUTTONS_LINE.test(displayed(buildButtonsString({ ...block, exitCode }, 1, { withOutput, marker })))).toBe(true);
+        }
+      }
+    }
+    // A console without the glyphs shows a substitute (Windows PowerShell's code page 437)
+    expect(BUTTONS_LINE.test('? exit 1 [COPY CMD] [COPY OUTPUT] [COPY BOTH] [+]')).toBe(true);
+    expect(BUTTONS_LINE.test('\u221a [COPY CMD] [+]  ')).toBe(true);
+    for (const other of ['[COPY CMD]', 'see [COPY CMD] [+]', '[COPY CMD] [+] and more', 'ok exit 1 [COPY CMD] [+]', '\u2713  [COPY CMD] [+]']) {
+      expect(BUTTONS_LINE.test(other)).toBe(false);
+    }
   });
 
   it('printButtons writes the same string to stderr', () => {

@@ -28,6 +28,25 @@ export interface ButtonOptions {
    * is cmd, output, both or select.
    */
   wrap?: (button: string, url: string) => string;
+  /** Start the line with ✓ (exit code 0) or ✗ exit N (default true). */
+  marker?: boolean;
+  /** Color the marker: green ✓, red ✗ (default: unless NO_COLOR is set). */
+  color?: boolean;
+}
+
+/**
+ * Matches a button line as displayed (escape sequences removed), with or
+ * without the exit marker. The marker's symbol is matched loosely because a
+ * console without the glyph shows a substitute (`?`, `√`) instead.
+ * vscode-extension/src/outputCapture.ts has a copy of this pattern.
+ */
+export const BUTTONS_LINE = /^(?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]\s*$/;
+
+/** `✓ ` after a success, `✗ exit 2 ` after a failure, '' when the exit code is unknown. */
+export function exitMarker(exitCode: number | null, color: boolean): string {
+  if (exitCode === null) return '';
+  const [text, sgr] = exitCode === 0 ? ['✓', '32'] : [`✗ exit ${exitCode}`, '31'];
+  return `${color ? `\x1b[${sgr}m${text}\x1b[39m` : text} `;
 }
 
 /** URL for a daemon action, e.g. linkFor('copy', 'id=..&type=cmd', ...). */
@@ -56,7 +75,8 @@ export function buildButtonsString(block: Block, port: number, options: ButtonOp
   }
   buttons.push(buildOsc8Button('[+]', wrap('select', linkFor('select', `id=${id}`, port, scheme))));
 
-  return `${buttons.join(' ')}\n`;
+  const marker = (options.marker ?? true) ? exitMarker(block.exitCode, options.color ?? !process.env.NO_COLOR) : '';
+  return `${marker}${buttons.join(' ')}\n`;
 }
 
 /**

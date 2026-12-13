@@ -51,8 +51,12 @@ function rotateLog(): void {
 /** Terminal sessions that get the how-to-click tip, counted across daemon runs. */
 const CLICK_TIP_SESSIONS = 5;
 
-/** Terminals open links on Ctrl+click (Cmd+click on macOS), which is easy to miss. */
-function clickTip(): string | undefined {
+/**
+ * Terminals open links on Ctrl+click (Cmd+click on macOS), which is easy to
+ * miss, and so is the keyboard shortcut. (Not mentioned on macOS, where
+ * terminals type a character for Option+Shift+C unless Option acts as Meta.)
+ */
+function clickTip(copyKey: boolean): string | undefined {
   const file = path.join(getConfigDir(), 'click-tips');
   let shown = 0;
   try {
@@ -66,7 +70,8 @@ function clickTip(): string | undefined {
   } catch {
     // unwritable config dir: the tip just shows again next time
   }
-  return `clipcmd: hold ${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'} and click a button to copy.`;
+  if (process.platform === 'darwin') return 'clipcmd: hold Cmd and click a button to copy.';
+  return `clipcmd: hold Ctrl and click a button to copy${copyKey ? ', or press Alt+Shift+C for the last output' : ''}.`;
 }
 
 async function main(): Promise<void> {
@@ -97,7 +102,8 @@ async function main(): Promise<void> {
   const config = ConfigManager.load((warning) => log(`Config warning: ${warning}`));
   log(
     `Loaded config: port=${config.port}, ringBufferSize=${config.ringBufferSize}, ` +
-      `maxOutputBytes=${config.maxOutputBytes}, links=${config.links}, copyFeedback=${config.copyFeedback}`
+      `maxOutputBytes=${config.maxOutputBytes}, links=${config.links}, copyFeedback=${config.copyFeedback}, ` +
+      `exitMarker=${config.exitMarker}`
   );
 
   // Initialize components
@@ -124,7 +130,8 @@ async function main(): Promise<void> {
     linkScheme: () =>
       config.links === 'auto' ? (isProtocolHandlerInstalled() ? 'clipcmd' : 'http') : config.links,
     buttonLinks: lazyButtonShortcuts(getHandlerScriptPath(), log),
-    clickTip,
+    clickTip: () => clickTip(config.copyKey),
+    exitMarker: config.exitMarker,
     onCopied:
       config.copyFeedback && process.env.CLIPCMD_COPY_FEEDBACK !== '0' ? createCopyFeedback(log) : undefined,
   });

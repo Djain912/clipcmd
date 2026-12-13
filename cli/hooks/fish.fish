@@ -121,6 +121,50 @@ function _clipcmd_postexec --on-event fish_postexec
     return 0
 end
 
+# Copies from this session's last command (Alt+Shift+C): its output, or with
+# `both` or `cmd` the other kinds. The daemon skips commands that printed
+# nothing. Rings the bell when there is nothing to copy.
+function _clipcmd_copy_last
+    set -l type output
+    if set -q argv[1]; and contains -- $argv[1] output both cmd
+        set type $argv[1]
+    end
+    if _clipcmd_read_port
+        curl --silent --fail --max-time 2 --connect-timeout 0.5 --output /dev/null --get \
+            --data-urlencode "type=$type" \
+            --data-urlencode "sid=$_clipcmd_session" \
+            "http://127.0.0.1:$_clipcmd_port/copy-last" 2>/dev/null
+        and return 0
+    end
+    printf '\a'
+    return 0
+end
+
+# Binds Alt+Shift+C (ESC C), unless it is turned off ("copyKey": false in
+# config.json, or CLIPCMD_COPY_KEY=0) or the user bound the key. Only with
+# fish's default key bindings: in vi mode, ESC C is a command (change to the
+# end of the line).
+function _clipcmd_bind_copy_key
+    test "$CLIPCMD_COPY_KEY" != 0; or return 0
+    if set -q fish_key_bindings; and test "$fish_key_bindings" != fish_default_key_bindings
+        return 0
+    end
+    if test -r "$_clipcmd_dir/config.json"
+        string match -qr '"copyKey"\s*:\s*false' < "$_clipcmd_dir/config.json"; and return 0
+    end
+    # fish 4 names keys (alt-C is Alt+Shift+C); older versions take the escape sequence
+    set -l key \eC
+    if test (string replace -r '\..*' '' -- $version) -ge 4 2>/dev/null
+        set key alt-C
+    end
+    # A binding of the user's (fish's own presets do not count)
+    set -l current (bind $key 2>/dev/null | string match -v -- '*--preset*')
+    if test -n "$current"; and not string match -q '*_clipcmd_copy_last*' -- $current
+        return 0
+    end
+    bind $key '_clipcmd_copy_last output'
+end
+
 # True when this session should run inside `clipcmd shell`, which records what
 # commands print so [COPY OUTPUT] works: a terminal session, not VS Code (the
 # clipcmd extension captures output there), not SSH, and not turned off with
@@ -169,4 +213,5 @@ if status is-interactive; and not set -q _clipcmd_installed
         end
     end
     _clipcmd_check_daemon
+    _clipcmd_bind_copy_key
 end

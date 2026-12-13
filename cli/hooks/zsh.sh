@@ -118,6 +118,51 @@ _clipcmd_precmd() {
   return 0
 }
 
+# Copies from this session's last command: its output, or with `both` or
+# `cmd` the other kinds. The daemon skips commands that printed nothing.
+# Leaves the daemon's answer in _clipcmd_copy_message; fails if nothing was copied.
+_clipcmd_copy_last() {
+  local type=${1:-output} answer
+  case $type in output|both|cmd) ;; *) type=output ;; esac
+  if ! _clipcmd_read_port; then
+    typeset -g _clipcmd_copy_message='the clipcmd daemon is not running'
+    return 1
+  fi
+  answer="$(curl --silent --max-time 2 --connect-timeout 0.5 --get --write-out '\n%{http_code}' \
+    --data-urlencode "type=$type" \
+    --data-urlencode "sid=$_clipcmd_session" \
+    "http://127.0.0.1:${_clipcmd_port}/copy-last" 2>/dev/null)"
+  local code=${answer##*$'\n'}
+  typeset -g _clipcmd_copy_message=${${answer%$'\n'*}:-the clipcmd daemon did not answer}
+  [[ $code == 200 ]]
+}
+
+# Widgets clipcmd-copy-last-output (Alt+Shift+C), -both and -cmd: copy and
+# say so under the prompt.
+_clipcmd_copy_last_widget() {
+  _clipcmd_copy_last ${WIDGET##*-} || zle beep
+  zle -M "clipcmd: ${_clipcmd_copy_message[1,200]}"
+}
+
+# Binds Alt+Shift+C (ESC C) in the emacs keymap, unless it is turned off
+# ("copyKey": false in config.json, or CLIPCMD_COPY_KEY=0) or the user bound
+# the key. Not in vi mode, where ESC C is a command (change to the end of the line).
+_clipcmd_bind_copy_key() {
+  [[ -o zle ]] || return 0   # no line editor (input is not a terminal)
+  local widget
+  for widget in output both cmd; do zle -N clipcmd-copy-last-$widget _clipcmd_copy_last_widget; done
+  [[ "${CLIPCMD_COPY_KEY:-}" != 0 ]] || return 0
+  local config=""
+  [[ -r "$_clipcmd_dir/config.json" ]] && config="$(<"$_clipcmd_dir/config.json")"
+  [[ "$config" =~ '"copyKey"[[:space:]]*:[[:space:]]*false' ]] && return 0
+  # zsh's default for Alt+Shift+C is capitalize-word, the same as Alt+C
+  local current="$(bindkey -M emacs '^[C')"
+  case $current in
+    *' 'capitalize-word|*' 'undefined-key|*' 'clipcmd-copy-last-output) bindkey -M emacs '^[C' clipcmd-copy-last-output ;;
+  esac
+  return 0
+}
+
 # True when this session should run inside `clipcmd shell`, which records what
 # commands print so [COPY OUTPUT] works: a terminal session, not VS Code (the
 # clipcmd extension captures output there), not SSH, and not turned off with
@@ -159,6 +204,7 @@ if [[ -o interactive && -z "${_clipcmd_installed:-}" ]]; then
     unset _clipcmd_status
   fi
   _clipcmd_check_daemon
+  _clipcmd_bind_copy_key
 fi
 
 autoload -Uz add-zsh-hook
