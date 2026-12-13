@@ -2,12 +2,12 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.0.5 — 2026-12-13
 
 - **Alt+Shift+C copies the last output** without the mouse, in PowerShell, bash, zsh and fish (in VS Code, the clipcmd extension handles the key). Commands that printed nothing are skipped. A key you bound yourself is left alone, and so is vi mode; `"copyKey": false` or `CLIPCMD_COPY_KEY=0` turns it off. Daemon route: `GET /copy-last?sid=…&type=output|both|cmd`.
 - **The button line shows how the command ended**: a green ✓, or a red ✗ with the exit code (`✗ exit 1`). `"exitMarker": false` turns it off, `NO_COLOR` drops the colors. Windows PowerShell prints the marks correctly in legacy console code pages too. While a VS Code extension from before this change (0.0.3 or older) is running, which would copy the marked line as part of the output, VS Code terminals keep the plain line.
 - `clipcmd shell` finds a button line that wrapped over several rows of a narrow terminal.
-- bash: key bindings that run a command (`bind -x`, e.g. fzf's Ctrl+R and Ctrl+T) are no longer recorded as commands.
+- bash 4 and newer: key bindings that run a command (`bind -x`, e.g. fzf's Ctrl+R and Ctrl+T) are no longer recorded as commands.
 
 ## 0.0.4 — 2026-10-05
 
