@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.0.4 — 2026-12-13
 
 - **Shift+Alt+C copies the last output** of the active terminal (**clipcmd: Copy Last Output**); **clipcmd: Copy Last Command and Output** copies `$ command` and its output. The extension adds the command to `terminal.integrated.commandsToSkipShell` once, so the key reaches VS Code in every shell.
-- Recognizes clipcmd's button line with the new ✓ / ✗ exit marker, so the marker is never copied as part of the output.
+- Recognizes clipcmd's button line with the ✓ / ✗ exit marker (clipcmd 0.0.5), so the marker is never copied as part of the output, and VS Code terminals show the marker too.
 
 ## 0.0.3 — 2026-10-05
 
