@@ -15,7 +15,7 @@ Both packages are at `0.0.1`, and both names are free: `clipcmd` on npm and `dja
    git push origin v0.0.1
    ```
 
-4. **Watch the Release workflow** (Actions tab): tests on Linux, macOS and Windows, then npm, the Marketplace, and a GitHub Release with the `.tgz` and `.vsix` attached. If a secret is missing, that step is skipped with a warning; add the secret, delete the tag (`git push origin :v0.0.1`, `git tag -d v0.0.1`) and push it again.
+4. **Watch the Release workflow** (Actions tab): tests on Linux, macOS and Windows, then npm, the Marketplace, and a GitHub Release with the `.tgz` and `.vsix` attached. If a secret is missing, that step is skipped with a warning; add the secret, delete the tag (`git push origin :v0.0.1`, `git tag -d v0.0.1`) and push it again. If a test job failed or was cancelled (GitHub sometimes finds no free macOS runner), nothing is published and no GitHub Release is made: use **Re-run failed jobs** on the run.
 5. **Check the result:** `npm view clipcmd version` prints `0.0.1`; the [Marketplace page](https://marketplace.visualstudio.com/items?itemName=djain912.clipcmd) shows 0.0.1 (verification takes a few minutes).
 6. **Try it like a user** on another machine or account: `npm install -g clipcmd`, `clipcmd init`, open a new terminal, run a command, Ctrl+click a button.
 

@@ -100,8 +100,13 @@ jobs:
 
   github-release:
     needs: [plan, npm, marketplace]
-    # Runs when the publish jobs succeeded or were not part of this release
-    if: ${{ !failure() && !cancelled() }}
+    # Only when every publish that is part of this release succeeded. A publish
+    # job is skipped, not failed, when a test job failed or was cancelled (e.g.
+    # no runner was free), so "no failure" alone is not enough.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.cli != 'true' || needs.npm.result == 'success') &&
+      (needs.plan.outputs.vscode != 'true' || needs.marketplace.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,4 +126,9 @@ jobs:
           files=()
           if [ "$CLI" = true ]; then files+=(dist/clipcmd-*.tgz); fi
           if [ "$VSCODE" = true ]; then files+=(dist/clipcmd-*.vsix); fi
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # A re-run: the release exists already, so refresh its files
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
