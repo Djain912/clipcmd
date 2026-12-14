@@ -2,6 +2,11 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Windows: Alt shortcuts work in PowerShell inside `clipcmd shell` when the terminal does not speak win32-input-mode (Windows Terminal does). Before, the console split Alt+key into Escape and the key, so Alt+Shift+C cleared the line and typed a C, and Alt+. typed a dot.
+- PowerShell: a command line that does not parse (`Write-Output hi )`) gets a red ✗ exit 1 instead of a green ✓. It never ran, but PowerShell leaves `$?` true after a syntax error. Your prompt still sees `$?` as PowerShell sets it.
+
 ## 0.0.5 — 2026-12-13
 
 - **Alt+Shift+C copies the last output** without the mouse, in PowerShell, bash, zsh and fish (in VS Code, the clipcmd extension handles the key). Commands that printed nothing are skipped. A key you bound yourself is left alone, and so is vi mode; `"copyKey": false` or `CLIPCMD_COPY_KEY=0` turns it off. Daemon route: `GET /copy-last?sid=…&type=output|both|cmd`.

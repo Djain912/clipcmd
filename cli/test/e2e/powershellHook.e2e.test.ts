@@ -170,6 +170,31 @@ for (const edition of EDITIONS) {
       expect(text).toContain('LEC=3');
     }, 120000);
 
+    it('records a line that does not parse as failed, without changing $? for the user', async () => {
+      const commands = [
+        '.',
+        exitWith(3),
+        // A leftover native exit code is not this line's
+        'Write-Output hi )',
+        // A parse error caught inside a command that succeeded is not a failure
+        "try { Invoke-Expression '.' } catch { }; 'caught'",
+        'Write-Output ok',
+      ];
+      const withHook = await runPs(PROMPT + HOOK, commands);
+      expect(blocks()).toEqual([
+        ['.', 1],
+        [exitWith(3), 3],
+        ['Write-Output hi )', 1],
+        ["try { Invoke-Expression '.' } catch { }; 'caught'", 0],
+        ['Write-Output ok', 0],
+      ]);
+      expect(stripAnsi(withHook.screen)).toMatch(/✗ exit 1 \[COPY CMD\]/);
+      // The prompt sees the same $? as without clipcmd
+      const statuses = (screen: string) => stripAnsi(screen).match(PROMPT_RE);
+      const without = await runPs(PROMPT, commands);
+      expect(statuses(withHook.screen)).toEqual(statuses(without.screen));
+    }, 180000);
+
     it('produces no visible errors, even under Set-StrictMode -Version Latest', async () => {
       const { screen } = await runPs(`Set-StrictMode -Version Latest\n${PROMPT}${HOOK}`, ['Write-Output ok', '1/0']);
       expect(blocks()).toEqual([

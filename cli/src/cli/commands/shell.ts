@@ -307,6 +307,37 @@ export function postOutput(sessionId: string, seq: number, text: string): void {
 /** Removes our markers before output reaches the real terminal. */
 const MARKER_RE = new RegExp(`\\x1b\\]${MARKER_OSC};clipcmd;[^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)`, 'g');
 
+/**
+ * A key as a win32-input-mode event: ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _
+ * (virtual key, scan code, character, 1 = down / 0 = up, modifiers, repeat).
+ */
+const winKey = (vk: string, char: string, down: 0 | 1) => `\\x1b\\[${vk};\\d+;${char};${down};\\d+;\\d+_`;
+
+/**
+ * An Alt+key the Windows console split in two: an Escape with no virtual key
+ * (made from the terminal's ESC byte, not a real Escape press), then the key,
+ * each optionally followed by its key-up.
+ */
+const SPLIT_ALT_KEY = new RegExp(
+  `${winKey('0', '27', 1)}(?:${winKey('0', '27', 0)})?${winKey('\\d+', '(\\d+)', 1)}(?:${winKey('\\d+', '\\1', 0)})?`,
+  'g'
+);
+
+/**
+ * Windows: the wrapped shell's pseudo-console asks for win32-input-mode
+ * (ESC[?9001h, which reaches the console clipcmd runs in), so keys arrive here
+ * as win32-input-mode events. A terminal that cannot send those itself sends
+ * Alt+C as the two bytes ESC C, and the console passes that on as two events,
+ * Escape and then C: PSReadLine clears the line and types a C. Turn each such
+ * pair back into ESC + the character, exactly what the terminal sent, which the
+ * wrapped shell's pseudo-console reads as Alt+key again. Real key events
+ * (Windows Terminal's) carry a virtual key and are left alone.
+ */
+export function joinSplitAltKeys(input: string): string {
+  if (!input.includes('\x1b[0;')) return input;
+  return input.replace(SPLIT_ALT_KEY, (_pair, char: string) => `\x1b${String.fromCharCode(Number(char))}`);
+}
+
 export async function run(args: string[], deps: ShellDeps = defaultDeps()): Promise<number> {
   const login = args.includes('--login');
   const shellArg = args.find((arg) => arg !== '--login');
@@ -389,8 +420,9 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
   deps.stdin.setRawMode(true);
   deps.stdin.resume();
 
+  const toShell = deps.platform === 'win32' ? joinSplitAltKeys : (input: string) => input;
   const onInput = (data: Buffer) => {
-    pty.write(data.toString('utf8'));
+    pty.write(toShell(data.toString('utf8')));
   };
   deps.stdin.on('data', onInput);
 

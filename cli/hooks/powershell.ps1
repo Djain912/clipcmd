@@ -147,6 +147,16 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
     }
   }
 
+  # True when the command line has syntax errors. PowerShell then reports them
+  # and runs nothing, but leaves $? true.
+  function global:__Clipcmd-ParseFails([string]$Line) {
+    Set-StrictMode -Off
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($Line, [ref]$tokens, [ref]$errors)
+    $errors.Count -gt 0
+  }
+
   # Puts our prompt wrapper around whatever prompt function is current.
   function global:__Clipcmd-WrapPrompt {
     $global:__ClipcmdState.OriginalPrompt = $function:global:prompt
@@ -184,6 +194,9 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
               if ($info -and $info.CommandType -eq 'Application') { $exitCode = $nativeExitCode }
             }
           }
+        } elseif (__Clipcmd-ParseFails $state.CommandLine) {
+          # The line did not parse, so it never ran ($? stays as PowerShell left it)
+          $exitCode = 1
         }
         $buttons = __Clipcmd-Request ('/end?exitCode=' + $exitCode + '&sid=' + [System.Uri]::EscapeDataString($state.Session))
         if ($buttons) { __Clipcmd-Write $buttons }

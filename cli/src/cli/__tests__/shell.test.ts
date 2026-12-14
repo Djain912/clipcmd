@@ -7,6 +7,7 @@ import {
   EXIT_CANNOT_START,
   extractText,
   findButtonsLine,
+  joinSplitAltKeys,
   OutputCapture,
   PtyModule,
   PtyProcess,
@@ -296,6 +297,19 @@ describe('clipcmd shell (PTY wrapper)', () => {
     expect(fs.readdirSync(path.join(dir, 'sessions'))).toEqual([]);
   });
 
+  it('on Windows, passes on Alt+key as the terminal sent it, not split into Escape and the key', async () => {
+    const { pty, stdin, deps, spawned } = setup({ platform: 'win32', env: {} });
+    const done = run(['powershell'], deps);
+    await spawned();
+    // Alt+Shift+C from a terminal without win32-input-mode, as the console delivers it
+    stdin.emit('data', Buffer.from(`${ESC}[0;0;27;1;0;1_${ESC}[0;0;67;1;0;1_`));
+    // Windows Terminal's own key event for it stays as it is
+    stdin.emit('data', Buffer.from(`${ESC}[67;46;67;1;18;1_${ESC}[67;46;67;0;18;1_`));
+    expect(pty.written).toEqual([`${ESC}C`, `${ESC}[67;46;67;1;18;1_${ESC}[67;46;67;0;18;1_`]);
+    pty.exit(0);
+    await done;
+  });
+
   it('passes the detected PowerShell to node-pty on Windows', async () => {
     const { pty, spawn, deps, spawned } = setup({
       platform: 'win32',
@@ -343,6 +357,40 @@ describe('clipcmd shell (PTY wrapper)', () => {
     expect(spawn.mock.calls[0][1]).toEqual(['-l']);
     pty.exit(0);
     await done;
+  });
+});
+
+describe('joinSplitAltKeys (Alt+key the Windows console split in two)', () => {
+  /** A win32-input-mode key event: ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _ */
+  const key = (vk: number, sc: number, char: number, down: 0 | 1, mods = 0) => `${ESC}[${vk};${sc};${char};${down};${mods};1_`;
+  const splitAlt = (char: string) => key(0, 0, 27, 1) + key(0, 0, char.charCodeAt(0), 1);
+
+  it('turns Escape (no virtual key) + a key back into ESC + the character', () => {
+    expect(joinSplitAltKeys(splitAlt('C'))).toBe(`${ESC}C`);
+    expect(joinSplitAltKeys(splitAlt('f') + splitAlt('.'))).toBe(`${ESC}f${ESC}.`);
+  });
+
+  it('also joins the pair when key-up events come with it', () => {
+    const withUps = key(0, 0, 27, 1) + key(0, 0, 27, 0) + key(88, 45, 120, 1) + key(88, 45, 120, 0);
+    expect(joinSplitAltKeys(withUps)).toBe(`${ESC}x`);
+  });
+
+  it('keeps the keys around the pair', () => {
+    const typed = key(88, 45, 120, 1) + key(88, 45, 120, 0);
+    expect(joinSplitAltKeys(typed + splitAlt('C') + typed)).toBe(`${typed}${ESC}C${typed}`);
+  });
+
+  it('leaves real key events, a lone Escape, and plain input alone', () => {
+    // Windows Terminal: Alt+Shift+C as one event with its virtual key and modifiers
+    const real = key(67, 46, 67, 1, 18) + key(67, 46, 67, 0, 18);
+    expect(joinSplitAltKeys(real)).toBe(real);
+    // A real Escape press (virtual key 27), then C
+    const escapeThenC = key(27, 1, 27, 1) + key(27, 1, 27, 0) + key(67, 46, 67, 1, 16);
+    expect(joinSplitAltKeys(escapeThenC)).toBe(escapeThenC);
+    // Escape alone, Escape with its key-up only
+    expect(joinSplitAltKeys(key(0, 0, 27, 1))).toBe(key(0, 0, 27, 1));
+    expect(joinSplitAltKeys(key(0, 0, 27, 1) + key(0, 0, 27, 0))).toBe(key(0, 0, 27, 1) + key(0, 0, 27, 0));
+    for (const plain of ['ls\r', `${ESC}C`, `${ESC}[A`, '']) expect(joinSplitAltKeys(plain)).toBe(plain);
   });
 });
 
