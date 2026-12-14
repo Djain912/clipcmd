@@ -2,7 +2,7 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.0.6 — 2026-12-14
 
 - Windows: Alt shortcuts work in PowerShell inside `clipcmd shell` when the terminal does not speak win32-input-mode (Windows Terminal does). Before, the console split Alt+key into Escape and the key, so Alt+Shift+C cleared the line and typed a C, and Alt+. typed a dot.
 - PowerShell: a command line that does not parse (`Write-Output hi )`) gets a red ✗ exit 1 instead of a green ✓. It never ran, but PowerShell leaves `$?` true after a syntax error. Your prompt still sees `$?` as PowerShell sets it.
