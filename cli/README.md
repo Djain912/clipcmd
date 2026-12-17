@@ -25,6 +25,9 @@ Copy buttons after every terminal command: the command, its output, or both, in 
 | `[COPY OUTPUT]` | what the command printed, as plain text |
 | `[COPY BOTH]`   | `$ command` followed by its output — ready to paste into an issue or a chat |
 | `[+]`           | adds the command (with its output) to a collection and copies the whole collection; click `[+]` on several commands to gather them, click again to remove one |
+| `[→ AI]`        | sends the command and its output to your AI agent: typed into Claude Code, Codex, Gemini CLI, ... running in another terminal, or into VS Code's chat, ready for you to send ([more](#send-commands-to-ai-agents)) |
+
+And AI agents in VS Code, Cursor, JetBrains IDEs, Claude Code, Claude Desktop, Codex and Gemini CLI can read your recent commands and their output themselves, through clipcmd's MCP server — `clipcmd init` sets it up ([more](#let-ai-agents-read-your-terminal-clipcmd-mcp)).
 
 Works in PowerShell (Windows PowerShell 5.1 and PowerShell 7), bash (including Git Bash), zsh and fish, on Windows, macOS and Linux.
 
@@ -111,6 +114,46 @@ output of command two
 
 Clicking `[+]` on a collected command removes it (and re-copies the rest). To copy the collection and start a new one, open `/copy-selected` on the daemon (port from `clipcmd status`), e.g. `http://127.0.0.1:9666/copy-selected`.
 
+### Send commands to AI agents
+
+Ctrl+click **`[→ AI]`** after a command that printed something, and clipcmd hands the command, its folder, how it ended and its output to your AI. Nothing is sent before you press Enter:
+
+- **A terminal agent** (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Cursor Agent, Amp, Goose, Qwen Code, Junie, ...) running in another terminal tab: the text is typed into its prompt, as a paste. With several agents running, the one working in the same folder wins. This works in terminals running inside `clipcmd shell` (automatic in regular terminal windows) and in VS Code with the clipcmd extension.
+- **No terminal agent, in VS Code**: the text goes into the chat (Copilot), typed in. Cursor and Windsurf open their chat with the text on the clipboard.
+- **Anywhere else**: the text is on the clipboard, formatted for a chat:
+
+  ````
+  I ran this in /home/me/app and it failed with exit code 1:
+
+  ```
+  $ npm test
+  FAIL src/app.test.ts ...
+  ```
+  ````
+
+**Secrets stay out.** API keys and tokens (OpenAI, Anthropic, GitHub, AWS, Stripe, Slack, npm, Hugging Face, JWTs, ...), `Authorization:` headers, passwords in URLs, private keys and values like `API_KEY=...` or `--password ...` are replaced with `[REDACTED]`, and clipcmd says how many it hid. `"hideSecrets": false` turns that off; `"agentButton": false` hides the button. Commands that start an agent do not get the button; add your own agent commands with `"agents": ["my-agent"]`.
+
+In VS Code, **clipcmd: Send Last Command and Output to AI** in the Command Palette does the same for the active terminal's newest command.
+
+### Let AI agents read your terminal: `clipcmd mcp`
+
+`clipcmd init` adds clipcmd's [MCP](https://modelcontextprotocol.io) server to the AI agents and editors installed for your account:
+
+| App | Where |
+|-----|-------|
+| Claude Code | `claude mcp add --scope user clipcmd` |
+| Claude Desktop | `claude_desktop_config.json` |
+| VS Code (Copilot agent mode), VS Code Insiders, VSCodium | the user `mcp.json` |
+| Cursor | `~/.cursor/mcp.json` |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| JetBrains IDEs: Junie, GitHub Copilot for JetBrains | `~/.junie/mcp/mcp.json`, Copilot's `mcp.json` |
+| Gemini CLI | `~/.gemini/settings.json` |
+| Codex | `~/.codex/config.toml` |
+
+Restart the app, then just ask: *"why did my build fail?"*, *"fix the error from my last command"*. The agent can list your recent commands with their exit codes and folders (`list_recent_commands`), read a command's output (`get_command_output`) and find the newest failure (`get_last_failure`), with secrets hidden as above. It sees only what clipcmd keeps: your last `ringBufferSize` commands, in the daemon's memory.
+
+Files are edited in place (comments and other servers stay; the original goes to `~/.config/clipcmd/backups/`), and only for apps that are installed; `clipcmd doctor` lists them. **JetBrains AI Assistant** keeps its servers in the IDE: add one under *Settings → Tools → AI Assistant → Model Context Protocol (MCP)* with the command `clipcmd init` prints. **Any other MCP client**: the command is `clipcmd mcp` (stdio). `clipcmd init --no-agents` skips all this; `clipcmd uninstall --all` removes it.
+
 **History.** The daemon keeps your last 200 commands in memory (`ringBufferSize`), so buttons of older commands, and of commands from before the daemon last restarted, no longer copy (no ✓ Copied appears).
 
 ---
@@ -146,14 +189,15 @@ Starting a terminal runs your shell's startup files twice (once before the hook 
 
 | Command                     | Description |
 |-----------------------------|-------------|
-| `clipcmd init [shell]`      | Installs the hook into your shell config and registers the `clipcmd://` link handler. Re-running refreshes an existing hook (do this after upgrading clipcmd). |
+| `clipcmd init [shell]`      | Installs the hook into your shell config, registers the `clipcmd://` link handler and adds clipcmd's MCP server to your AI agents and editors (`--no-agents` skips that). Re-running refreshes an existing hook (do this after upgrading clipcmd). |
 | `clipcmd doctor`            | Checks the whole setup and says how to fix what is missing. |
 | `clipcmd status`            | Shows whether the daemon is running, its port and process ID. |
 | `clipcmd start`             | Starts the daemon now (shells also start it automatically). |
 | `clipcmd stop`              | Stops the daemon. It stays off — new shells do not start it — until you run `clipcmd start`. |
 | `clipcmd shell [shell]`     | Runs a shell with output capture (what the hooks do automatically). |
 | `clipcmd uninstall [shell]` | Removes the hook from one shell's config (and the link handler, once no shell uses clipcmd). |
-| `clipcmd uninstall --all`   | Removes clipcmd from every shell, removes the link handler and stops the daemon. Run it before `npm uninstall -g clipcmd`. |
+| `clipcmd uninstall --all`   | Removes clipcmd from every shell and from your AI agents' MCP settings, removes the link handler and stops the daemon. Run it before `npm uninstall -g clipcmd`. |
+| `clipcmd mcp`               | The MCP server (over stdio) that lets AI agents read your recent commands and their output. Your agents start it; `clipcmd init` sets that up. |
 | `clipcmd open <url>`        | Handles a `clipcmd://` link (what the Linux and macOS link handlers run). |
 | `clipcmd --version`         | Prints the installed version. |
 
@@ -169,6 +213,7 @@ The buttons need a terminal that supports OSC 8 hyperlinks; elsewhere they appea
 |----------------------------|-------------------|
 | Windows Terminal           | ✅ (buttons are shortcut links, see [How It Works](#how-it-works)) |
 | VS Code terminal           | ✅ (works alongside VS Code's shell integration) |
+| Claude desktop app's terminal | ✅ (buttons are web links to the daemon: click one, then **OK** when it asks to open `127.0.0.1`) |
 | iTerm2, WezTerm, kitty     | ✅ |
 | GNOME Terminal, Konsole, other VTE-based terminals | ✅ |
 | Alacritty (0.11+)          | ✅ |
@@ -188,7 +233,7 @@ The buttons need a terminal that supports OSC 8 hyperlinks; elsewhere they appea
 
 ## Troubleshooting
 
-Start with `clipcmd doctor`: it checks Node.js, the config, the daemon, each hook (and whether it is from the installed version), PowerShell's execution policy, `node-pty`, the link handler, Windows Terminal's settings and the VS Code extension.
+Start with `clipcmd doctor`: it checks Node.js, the config, the daemon, each hook (and whether it is from the installed version), PowerShell's execution policy, `node-pty`, the link handler, Windows Terminal's settings, the VS Code extension and the AI agents set up for `clipcmd mcp`.
 
 **Clicking a button does nothing** — hold Ctrl (Cmd on macOS) while you click: terminals only open links on Ctrl+click.
 
@@ -199,6 +244,12 @@ Start with `clipcmd doctor`: it checks Node.js, the config, the daemon, each hoo
 **Windows Terminal asks "open this link?" on every click** — it got `clipcmd://` links because the shortcut template is missing: run `clipcmd init`. If `clipcmd init` could not edit Windows Terminal's settings (it says so), also add `"safeUriSchemes": ["clipcmd"]` to the top level of Windows Terminal's `settings.json`.
 
 **VS Code asks whether to allow `clipcmd` links** — choose *Allow* once, or install the clipcmd VS Code extension, which allows them for you.
+
+**In the Claude desktop app, a button says "This file is outside this session's folders"** — those buttons were printed by an older clipcmd daemon. Restart it (`clipcmd stop`, then `clipcmd start`) and run a command: the new buttons are web links, the only kind that terminal opens.
+
+**`[→ AI]` only copies, though an agent is running** — the agent's terminal must run inside `clipcmd shell` (automatic in regular terminal windows, not over SSH) or be a VS Code terminal with the clipcmd extension. After upgrading, restart the daemon and open a new terminal for the agent.
+
+**An AI agent does not see the clipcmd tools** — restart the app after `clipcmd init`. `clipcmd doctor` lists the apps clipcmd set up; if Node.js or clipcmd moved, run `clipcmd init` again.
 
 **Only `[COPY CMD]` and `[+]` are shown** — this terminal has no output capture; see [Output capture](#output-capture) for when it is skipped. In VS Code, install the clipcmd VS Code extension.
 
@@ -223,7 +274,10 @@ Settings live in `~/.config/clipcmd/config.json` (on Windows: `C:\Users\<you>\.c
   "autoShell": true,
   "copyFeedback": true,
   "exitMarker": true,
-  "copyKey": true
+  "copyKey": true,
+  "agentButton": true,
+  "hideSecrets": true,
+  "agents": []
 }
 ```
 
@@ -237,6 +291,9 @@ Settings live in `~/.config/clipcmd/config.json` (on Windows: `C:\Users\<you>\.c
 | `copyFeedback`   | `true`    | Confirm each click: a "✓ Copied" tag next to the mouse pointer on Windows, a notification on macOS and Linux. |
 | `exitMarker`     | `true`    | Start the button line with ✓ (the command succeeded) or ✗ exit N (it failed). |
 | `copyKey`        | `true`    | Bind Alt+Shift+C in the shell hooks to copy the last output. |
+| `agentButton`    | `true`    | Show `[→ AI]` after commands with output. |
+| `hideSecrets`    | `true`    | Replace secrets with `[REDACTED]` in what `[→ AI]` and `clipcmd mcp` hand to AI agents. |
+| `agents`         | `[]`      | More command names that start an AI agent, besides the known ones (`claude`, `codex`, `gemini`, ...). |
 
 Missing, corrupt or invalid values fall back to the defaults (with a warning in the log). `links` applies to each new command, `autoShell` and `copyKey` to each new terminal, the others when the daemon starts (`clipcmd stop` then `clipcmd start`).
 
@@ -274,7 +331,7 @@ Then run `clipcmd init` again in each shell you set up (it refreshes the hook), 
 clipcmd uninstall --all
 ```
 
-This removes the hook from every shell, the link handler and the Windows Terminal setting, and stops the daemon. Then remove the package:
+This removes the hook from every shell, the link handler, the Windows Terminal setting and clipcmd's MCP server from your AI agents and editors, and stops the daemon. Then remove the package:
 
 ```bash
 npm uninstall -g clipcmd
@@ -288,7 +345,7 @@ Your settings and logs stay in `~/.config/clipcmd/`; delete that folder to remov
 
 The daemon only listens on `127.0.0.1`, never on your network. Because any web page can make your browser send requests to `127.0.0.1`, the daemon rejects requests that carry browser cross-site markers (`Origin`, or `Sec-Fetch-Site` other than `none`) or an unexpected `Host` header (DNS rebinding). Clicking a copy button — a top-level navigation you started — is still allowed.
 
-The `clipcmd://` handler only forwards the copy and `[+]` actions, with a plain query string, to the daemon registered in `~/.config/clipcmd/port`. A copy only happens for a command id that exists in the daemon's history. Commands and their output are kept only in the daemon's memory (the last `ringBufferSize` commands): nothing is written to disk or sent anywhere.
+The `clipcmd://` handler only forwards the copy, `[+]` and `[→ AI]` actions, with a plain query string, to the daemon registered in `~/.config/clipcmd/port`. A copy only happens for a command id that exists in the daemon's history. Commands and their output are kept only in the daemon's memory (the last `ringBufferSize` commands) and sent nowhere. `[→ AI]` hands its text to the agent's terminal through a file in `~/.config/clipcmd/sessions/` that is deleted as soon as it is read (and ignored after 15 seconds). `/history`, which `clipcmd mcp` reads, answers only with the key in `~/.config/clipcmd/history-key` (new each time the daemon starts), so other accounts on the computer cannot read your terminal history.
 
 See [SECURITY.md](https://github.com/Djain912/clipcmd/blob/main/SECURITY.md) to report a vulnerability.
 

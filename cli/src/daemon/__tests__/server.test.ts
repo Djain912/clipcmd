@@ -4,7 +4,7 @@ import * as net from 'node:net';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { buildButtonsString } from '../osc8';
+import { buildButtonsString, BUTTONS_LINE } from '../osc8';
 import { urlScheme } from '../../installer/protocolHandler';
 import { DaemonServer } from '../server';
 import { RingBuffer } from '../ringBuffer';
@@ -133,11 +133,11 @@ describe('DaemonServer HTTP API', () => {
       expect(second.body).toBe(buildButtonsString(lastBlock(), d.port, { withOutput: false }));
     });
 
-    it('shows all four buttons when the session is captured (clipcmd shell)', async () => {
+    it('shows all the buttons when the session is captured (clipcmd shell)', async () => {
       fs.mkdirSync(d.sessionsDir, { recursive: true });
       fs.writeFileSync(path.join(d.sessionsDir, 'wrapped.log'), '');
       const res = await runCommand('ls', { sid: 'wrapped' });
-      expect(res.body).toBe(buildButtonsString(lastBlock(), d.port, { withOutput: true }));
+      expect(res.body).toBe(buildButtonsString(lastBlock(), d.port, { withOutput: true, agent: true }));
     });
 
     it('shows all four buttons in VS Code only while its extension checks in', async () => {
@@ -675,6 +675,24 @@ describe('Windows shortcut buttons and the click tip', () => {
     expect(await run('plain2')).toContain(`${urlScheme()}://copy?id=`);
   });
 
+  it('gives the Claude desktop app web links, the only kind its terminal opens', async () => {
+    const body = await run('cd1', 'claude-desktop');
+    const id = d.ringBuffer.getAll()[0].id;
+    expect(calls).toEqual([]);
+    expect(body).toContain(`\x1b]8;;http://127.0.0.1:${d.port}/copy?id=${id}&type=cmd\x07[COPY CMD]`);
+    expect(body).toContain(`\x1b]8;;http://127.0.0.1:${d.port}/select?id=${id}\x07[+]`);
+    expect(body).not.toContain('file:///');
+    expect(body).not.toContain(`${urlScheme()}://`);
+
+    // and a click on one copies
+    const click = await request(d.port, `/copy?id=${id}&type=cmd`, {
+      headers: { Accept: 'text/html', 'Sec-Fetch-Site': 'none' },
+    });
+    expect(click.status).toBe(200);
+    expect(click.body).toContain('Copied command to clipboard');
+    expect(d.clipboard.writes).toEqual(['echo cd1']);
+  });
+
   it('removes the shortcuts of commands that fall out of the history', async () => {
     await run('a', 'wt');
     const first = d.ringBuffer.getAll()[0].id;
@@ -691,6 +709,21 @@ describe('Windows shortcut buttons and the click tip', () => {
     expect(await run('s2', 'wt')).toContain(tip);
     tip = undefined;
     expect(await run('s3', 'wt')).not.toContain('hold Ctrl');
+  });
+
+  it('asks for the click tip of the session’s terminal', async () => {
+    const terms: Array<string | undefined> = [];
+    await d.stop();
+    d = await startTestDaemon({
+      configDir: dir,
+      clickTip: (term) => {
+        terms.push(term);
+        return undefined;
+      },
+    });
+    await run('t1', 'claude-desktop');
+    await run('t2');
+    expect(terms).toEqual(['claude-desktop', undefined]);
   });
 });
 
@@ -868,5 +901,263 @@ describe('DaemonServer lifecycle', () => {
     expect(shutdownCalled).toBe(true);
     await expect(request(port, '/health')).rejects.toThrow();
     expect(fs.existsSync(path.join(dir, 'port'))).toBe(false);
+  });
+});
+
+describe('the [→ AI] button, /send and /history', () => {
+  let dir: string;
+  let d: TestDaemon;
+  let now: number;
+  const get = (p: string, headers?: Record<string, string>) => request(d.port, p, { headers });
+  const plain = (body: string) => body.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, '');
+
+  /** Marks a session as running inside `clipcmd shell` (it has a capture file). */
+  const wrap = (sid: string) => {
+    fs.mkdirSync(d.sessionsDir, { recursive: true });
+    fs.writeFileSync(path.join(d.sessionsDir, `${sid}.log`), '');
+  };
+  const start = (cmd: string, sid: string, extra: Record<string, string> = {}) =>
+    get(`/start?${qs({ cmd, pwd: extra.pwd ?? '/home/u/proj', sid, ...extra })}`);
+  /** A finished command with output; returns its /end body. */
+  async function finished(cmd: string, sid: string, output: string, exitCode = 0, extra: Record<string, string> = {}) {
+    await start(cmd, sid, extra);
+    const body = (await get(`/end?${qs({ exitCode: String(exitCode), sid })}`)).body;
+    if (output !== '') {
+      // As the VS Code extension sends it, right after /end
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port: d.port, path: `/output?${qs({ sid, cmd })}`, method: 'POST', agent: false },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          }
+        );
+        req.on('error', reject);
+        req.end(output);
+      });
+      expect(status).toBe(200);
+    }
+    return body;
+  }
+  const inbox = (sid: string) => {
+    const file = path.join(d.sessionsDir, `${sid}.send`);
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
+  };
+  const idOf = (command: string) => d.ringBuffer.getAll().find((b) => b.command === command)!.id;
+
+  beforeEach(async () => {
+    dir = makeTempDir();
+    now = 1_000_000;
+    d = await startTestDaemon({ configDir: dir, now: () => now });
+  });
+  afterEach(async () => {
+    await d.stop();
+    removeDir(dir);
+  });
+
+  describe('the button', () => {
+    it('follows commands with output, links to /send, and matches the button-line pattern', async () => {
+      wrap('w');
+      const body = await finished('npm test', 'w', 'FAIL', 1);
+      expect(body).toContain(`\x1b]8;;http://127.0.0.1:${d.port}/send?id=${idOf('npm test')}\x07[→ AI]\x1b]8;;\x07`);
+      expect(BUTTONS_LINE.test(plain(body).trimEnd())).toBe(true);
+    });
+
+    it('is left out without output, after an agent session, and when turned off', async () => {
+      expect(plain(await finished('ls', 'plain', ''))).not.toContain('AI]');
+      wrap('w');
+      expect(plain(await finished('claude', 'w', 'bye'))).not.toContain('AI]');
+      const off = await startTestDaemon({ configDir: dir, agentButton: false });
+      try {
+        fs.writeFileSync(path.join(off.sessionsDir, 'w.log'), '');
+        await request(off.port, `/start?${qs({ cmd: 'ls', pwd: '/', sid: 'w' })}`);
+        expect(plain((await request(off.port, '/end?exitCode=0&sid=w')).body)).toMatch(/\[\+\]\s*$/);
+      } finally {
+        await off.stop();
+      }
+    });
+
+    it('is left out in VS Code while an extension that does not know it checks in', async () => {
+      const line = async () => plain(await finished('ls', 'v', 'x', 0, { term: 'vscode' }));
+      await get('/client?kind=vscode&marker=1'); // clipcmd extension 0.0.4
+      expect(await line()).toMatch(/\[\+\]\s*$/);
+      await get('/client?kind=vscode&marker=1&agent=1');
+      expect(await line()).toMatch(/\[\+\]\s*$/); // the old one may still be around
+      now += 6 * 60 * 1000;
+      await get('/client?kind=vscode&marker=1&agent=1');
+      expect(await line()).toMatch(/\[\+\] \[→ AI\]\s*$/);
+    });
+  });
+
+  describe('/send', () => {
+    it('copies the command and output for AI when no agent is running', async () => {
+      await finished('npm test', 'a', 'FAIL src/x.test.ts', 1);
+      const res = await get(`/send?id=${idOf('npm test')}`);
+      expect(res).toMatchObject({ status: 200, body: "Copied for AI: paste it into your agent's chat" });
+      expect(d.clipboard.last).toBe(
+        'I ran this in /home/u/proj and it failed with exit code 1:\n\n```\n$ npm test\nFAIL src/x.test.ts\n```\n'
+      );
+      expect(fs.existsSync(d.sessionsDir) ? fs.readdirSync(d.sessionsDir).filter((f) => f.endsWith('.send')) : []).toEqual([]);
+    });
+
+    it('pastes into a terminal agent that runs inside clipcmd shell', async () => {
+      await finished('npm test', 'a', 'FAIL', 1);
+      wrap('agent');
+      await start('claude --resume', 'agent');
+      const res = await get(`/send?id=${idOf('npm test')}`);
+      expect(res.body).toBe('Sent to claude');
+      expect(inbox('agent')).toEqual({ mode: 'paste', text: d.clipboard.last, at: now });
+    });
+
+    it('cannot reach an agent outside clipcmd shell and VS Code', async () => {
+      await finished('npm test', 'a', 'FAIL', 1);
+      await start('claude', 'unwrapped');
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toMatch(/^Copied for AI/);
+      expect(inbox('unwrapped')).toBeUndefined();
+    });
+
+    it('prefers the agent working in the folder of the command, then the newest', async () => {
+      await finished('make', 'a', 'error', 2, { pwd: '/home/u/proj/sub' });
+      wrap('far');
+      wrap('near');
+      wrap('newest');
+      await start('codex', 'near', { pwd: '/home/u/proj' });
+      now += 1000;
+      await start('gemini', 'newest', { pwd: '/elsewhere' });
+      expect((await get(`/send?id=${idOf('make')}`)).body).toBe('Sent to codex');
+      expect(inbox('near')?.mode).toBe('paste');
+
+      await finished('ls', 'b', 'x', 0, { pwd: '/tmp' });
+      expect((await get(`/send?id=${idOf('ls')}`)).body).toBe('Sent to gemini');
+      expect(inbox('newest')?.mode).toBe('paste');
+    });
+
+    it('skips an agent whose terminal was closed (its clipcmd shell session file is gone)', async () => {
+      await finished('npm test', 'a', 'FAIL', 1);
+      wrap('older');
+      await start('claude', 'older');
+      now += 1000;
+      wrap('closed');
+      await start('codex', 'closed');
+      fs.rmSync(path.join(d.sessionsDir, 'closed.log'));
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toBe('Sent to claude');
+      expect(inbox('closed')).toBeUndefined();
+
+      fs.rmSync(path.join(d.sessionsDir, 'older.log'));
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toMatch(/^Copied for AI/);
+      // Even when a new session reuses the id later, the old command is gone
+      wrap('closed');
+      expect(JSON.parse((await get('/history')).body).running).toEqual([]);
+    });
+
+    it('reaches agents in VS Code terminals, and else VS Code’s chat, while the extension can take them', async () => {
+      await finished('npm test', 'v1', 'FAIL', 1, { term: 'vscode' });
+      await start('claude', 'v2', { term: 'vscode' });
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toMatch(/^Copied for AI/); // no extension
+      await get('/client?kind=vscode&marker=1&agent=1');
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toBe('Sent to claude');
+      expect(inbox('v2')?.mode).toBe('paste');
+
+      await get(`/end?exitCode=0&sid=v2`); // the agent quit
+      expect((await get(`/send?id=${idOf('npm test')}`)).body).toBe('Sent to the chat in VS Code');
+      expect(inbox('v1')).toMatchObject({ mode: 'chat', text: expect.stringContaining('$ npm test\nFAIL') });
+    });
+
+    it('hides secrets and says how many', async () => {
+      await finished('env', 'a', 'GITHUB_TOKEN=abcdef123456\nAPI_KEY=zyxwvu987', 0);
+      expect((await get(`/send?id=${idOf('env')}`)).body).toBe("Copied for AI: paste it into your agent's chat (2 secrets hidden)");
+      expect(d.clipboard.last).toContain('GITHUB_TOKEN=[REDACTED]\nAPI_KEY=[REDACTED]');
+      const raw = await startTestDaemon({ configDir: dir, hideSecrets: false });
+      try {
+        await request(raw.port, `/start?${qs({ cmd: 'echo GITHUB_TOKEN=abcdef123456', pwd: '/', sid: 'r' })}`);
+        await request(raw.port, '/end?exitCode=0&sid=r');
+        await request(raw.port, `/send?id=${raw.ringBuffer.getAll()[0].id}`);
+        expect(raw.clipboard.last).toContain('GITHUB_TOKEN=abcdef123456');
+      } finally {
+        await raw.stop();
+      }
+    });
+
+    it('sends the newest command with output of a session (the VS Code command)', async () => {
+      await finished('npm test', 's', 'FAIL', 1);
+      await finished('cd src', 's', '');
+      expect((await get('/send?sid=s')).status).toBe(200);
+      expect(d.clipboard.last).toContain('$ npm test\nFAIL');
+      expect((await get('/send?sid=other')).status).toBe(404);
+    });
+
+    it('rejects bad requests and web pages', async () => {
+      expect((await get('/send')).status).toBe(400);
+      expect((await get('/send?id=nope')).status).toBe(404);
+      await finished('ls', 'a', 'x');
+      expect((await get(`/send?id=${idOf('ls')}`, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+      expect(d.clipboard.writes).toEqual([]);
+    });
+  });
+
+  describe('/history', () => {
+    it('lists finished commands newest first, and the running ones', async () => {
+      await finished('npm test', 'a', 'FAIL', 1);
+      await finished('ls', 'a', 'x y');
+      await start('claude', 'b', { term: 'wt' });
+      const res = await get('/history');
+      expect(res.headers['content-type']).toMatch(/application\/json/);
+      const { commands, running } = JSON.parse(res.body);
+      expect(commands.map((c: { command: string }) => c.command)).toEqual(['ls', 'npm test']);
+      expect(commands[1]).toEqual({
+        id: idOf('npm test'),
+        command: 'npm test',
+        pwd: '/home/u/proj',
+        exitCode: 1,
+        finishedAt: now,
+        session: 'a',
+        terminal: null,
+        outputChars: 4,
+      });
+      expect(running).toEqual([
+        { command: 'claude', pwd: '/home/u/proj', startedAt: now, session: 'b', terminal: 'wt', agent: 'claude' },
+      ]);
+    });
+
+    it('does not list `exit` (it ends the shell, so it never finishes) or commands of ended clipcmd shell sessions', async () => {
+      for (const [cmd, sid] of [['exit', 'e1'], ['  logout ', 'e2'], ['exit 3;', 'e3'], ['Exit', 'e4']]) await start(cmd, sid);
+      await start('exit-code-checker', 'e5');
+      wrap('w');
+      await start('npm run dev', 'w');
+      const running = async () => JSON.parse((await get('/history')).body).running.map((r: { command: string }) => r.command);
+      expect(await running()).toEqual(['exit-code-checker', 'npm run dev']);
+      fs.rmSync(path.join(d.sessionsDir, 'w.log'));
+      expect(await running()).toEqual(['exit-code-checker']);
+      // An `exit` that did not end the shell (bash: "There are stopped jobs") shows no buttons
+      expect(await get('/end?exitCode=1&sid=e1')).toMatchObject({ status: 200, body: '' });
+    });
+
+    it('filters, limits, and includes output when asked', async () => {
+      await finished('a', 's', 'out a', 1);
+      await finished('b', 's', 'out b', 0);
+      await finished('c', 's', 'out c', 2);
+      const list = async (q: string) => JSON.parse((await get(`/history?${q}`)).body).commands;
+      expect((await list('failed=1')).map((c: { command: string }) => c.command)).toEqual(['c', 'a']);
+      expect((await list('limit=1')).map((c: { command: string }) => c.command)).toEqual(['c']);
+      expect((await list('limit=1'))[0].output).toBeUndefined();
+      expect((await list('failed=1&limit=1&output=1'))[0].output).toBe('out c');
+      expect((await list('limit=11&output=1'))[0].output).toBeUndefined(); // too many to include output
+      expect((await list(`id=${idOf('b')}`))).toMatchObject([{ command: 'b', output: 'out b' }]);
+      expect((await get('/history?id=nope')).status).toBe(404);
+      expect((await get('/history?limit=-1')).status).toBe(400);
+      expect((await get('/history', { Origin: 'https://evil.example' })).status).toBe(403);
+    });
+
+    it('asks for the key when the daemon has one', async () => {
+      const keyed = await startTestDaemon({ configDir: dir, historyKey: 'k'.repeat(32) });
+      try {
+        const res = (headers: Record<string, string>) => request(keyed.port, '/history', { headers });
+        expect((await res({})).status).toBe(403);
+        expect((await res({ 'X-Clipcmd-Key': 'wrong' })).status).toBe(403);
+        expect((await res({ 'X-Clipcmd-Key': 'k'.repeat(32) })).status).toBe(200);
+      } finally {
+        await keyed.stop();
+      }
+    });
   });
 });

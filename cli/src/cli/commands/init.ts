@@ -8,6 +8,7 @@ import { registerProtocolHandler, urlScheme } from '../../installer/protocolHand
 import { allowSchemeInWindowsTerminal } from '../../installer/windowsTerminal';
 import { EXTENSION_INSTALL, getVscodeStatus } from '../../installer/vscode';
 import type { SupportedShell } from '../../installer/shellDetector';
+import { jetBrainsInstalled, defaultAgentEnv, manualSnippet, setUpAgentClients } from '../../installer/agentClients';
 
 /**
  * Returns the shell-specific instruction for reloading the config file.
@@ -33,7 +34,9 @@ function reloadInstruction(shell: SupportedShell): string {
  * replacing an existing clipcmd block so re-running after an upgrade
  * refreshes it.
  */
-export async function run(args: string[]): Promise<number> {
+export async function run(argv: string[]): Promise<number> {
+  const agents = !argv.includes('--no-agents');
+  const args = argv.filter((arg) => arg !== '--no-agents');
   let shell: SupportedShell;
   try {
     shell = resolveShellArg(args);
@@ -84,6 +87,7 @@ export async function run(args: string[]): Promise<number> {
       break;
   }
   setUpSilentLinks();
+  if (agents) setUpAgents();
   // The other half: VS Code's terminal needs the extension for the output buttons
   const vscode = getVscodeStatus();
   if (vscode.installed && !vscode.extension) {
@@ -123,6 +127,34 @@ function setUpSilentLinks(): void {
           'yourself, or Windows Terminal will ask before opening each button.'
       );
     }
+  }
+}
+
+/**
+ * Let AI agents read the terminal history: add `clipcmd mcp` to the agents
+ * and editors installed for this user (`--no-agents` skips this).
+ */
+function setUpAgents(): void {
+  const env = defaultAgentEnv();
+  const results = setUpAgentClients(env);
+  const changed = results.filter((r) => r.status === 'added' || r.status === 'updated').map((r) => r.client.name);
+  const present = results.filter((r) => r.status === 'present').map((r) => r.client.name);
+  if (changed.length > 0) {
+    const [they, them] = changed.length === 1 ? ['it', 'it'] : ['they', 'them'];
+    console.log(
+      `AI agents: added clipcmd's MCP server to ${changed.join(', ')}, so ${they} can read your recent commands and output. Restart ${them} to load it.`
+    );
+  } else if (present.length > 0) {
+    console.log(`AI agents: clipcmd's MCP server is already set up in ${present.join(', ')}.`);
+  }
+  for (const failure of results.filter((r) => r.status === 'failed')) {
+    console.log(`${failure.client.name}: ${failure.detail ?? 'could not add the MCP server'}. Add this yourself:\n${manualSnippet()}`);
+  }
+  if (jetBrainsInstalled(env)) {
+    console.log(
+      'JetBrains AI Assistant: add it under Settings > Tools > AI Assistant > Model Context Protocol (MCP) with:\n' +
+        manualSnippet()
+    );
   }
 }
 

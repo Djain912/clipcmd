@@ -237,10 +237,12 @@ describe.skipIf(!BASH)('bash hook (end to end)', () => {
     await runBash(HOOK, 'echo one', { env: { WT_SESSION: 'wt-1' } });
     await runBash(HOOK, 'echo two', { env: { WT_SESSION: 'wt-1', TERM_PROGRAM: 'vscode' } }); // VS Code started from WT
     await runBash(HOOK, 'echo three');
+    await runBash(HOOK, 'echo four', { env: { TERM_PROGRAM: 'claude-desktop' } });
     expect(daemon.ringBuffer.getAll().map((b) => [b.command, b.term])).toEqual([
       ['echo one', 'wt'],
       ['echo two', 'vscode'],
       ['echo three', undefined],
+      ['echo four', 'claude-desktop'],
     ]);
   });
 

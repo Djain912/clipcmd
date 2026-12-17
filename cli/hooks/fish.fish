@@ -15,10 +15,11 @@ set -g _clipcmd_port_file "$_clipcmd_dir/port"
 # `clipcmd shell` sets CLIPCMD_SESSION; it captures this session's output
 set -g _clipcmd_session $fish_pid
 set -q CLIPCMD_SESSION; and set -g _clipcmd_session $CLIPCMD_SESSION
-# The terminal decides which links the buttons need (Windows Terminal: shortcuts)
+# The terminal decides which links the buttons need (Windows Terminal: shortcuts,
+# Claude desktop app: web links, the only kind its terminal opens)
 set -g _clipcmd_term ''
-if test "$TERM_PROGRAM" = vscode
-    set -g _clipcmd_term vscode
+if test "$TERM_PROGRAM" = vscode -o "$TERM_PROGRAM" = claude-desktop
+    set -g _clipcmd_term $TERM_PROGRAM
 else if test -n "$WT_SESSION"
     set -g _clipcmd_term wt
 end

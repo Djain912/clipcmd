@@ -316,6 +316,38 @@ describe('doctor', () => {
     expect(r.stdout).toContain('[ OK ] VS Code extension installed');
   });
 
+  it('init adds the MCP server to installed AI agents, doctor reports it, uninstall --all removes it', async () => {
+    const agentHome = path.join(home, 'agents');
+    const cursorDir = path.join(agentHome, 'home', '.cursor');
+    const codexDir = path.join(agentHome, 'home', '.codex');
+    fs.mkdirSync(cursorDir, { recursive: true });
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(path.join(cursorDir, 'mcp.json'), '{\n  // mine\n  "mcpServers": {}\n}\n');
+    const agentEnv = { CLIPCMD_AGENT_HOME: agentHome };
+
+    const init = await cli(['init', 'bash'], agentEnv);
+    expect(init.code).toBe(0);
+    expect(init.stdout).toContain("AI agents: added clipcmd's MCP server to Cursor, Codex");
+    const cursor = fs.readFileSync(path.join(cursorDir, 'mcp.json'), 'utf8');
+    expect(cursor).toContain('// mine');
+    expect(cursor).toContain('"clipcmd": {');
+    expect(cursor).toContain(JSON.stringify(path.join(REPO_ROOT, 'bin', 'clipcmd.js')));
+    expect(fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf8')).toContain('[mcp_servers.clipcmd]');
+    expect((await cli(['init', 'bash'], agentEnv)).stdout).toContain("clipcmd's MCP server is already set up in Cursor, Codex");
+    expect((await cli(['doctor'], agentEnv)).stdout).toContain('[ OK ] AI agents can read your terminal history: Cursor, Codex');
+
+    // --no-agents leaves a new agent alone
+    fs.mkdirSync(path.join(agentHome, 'home', '.junie'));
+    await cli(['init', 'bash', '--no-agents'], agentEnv);
+    expect(fs.existsSync(path.join(agentHome, 'home', '.junie', 'mcp'))).toBe(false);
+    expect((await cli(['doctor'], agentEnv)).stdout).toContain("[INFO] clipcmd's MCP server is not set up in: JetBrains Junie");
+
+    const uninstall = await cli(['uninstall', '--all'], agentEnv);
+    expect(uninstall.stdout).toContain("Removed clipcmd's MCP server from Cursor.");
+    expect(uninstall.stdout).toContain("Removed clipcmd's MCP server from Codex.");
+    expect(fs.readFileSync(path.join(cursorDir, 'mcp.json'), 'utf8')).toBe('{\n  // mine\n  "mcpServers": {}\n}\n');
+  });
+
   it('reports invalid config values', async () => {
     fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ port, links: 'carrier-pigeon' }));
     const r = await cli(['doctor']);

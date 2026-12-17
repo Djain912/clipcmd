@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { DaemonStatus } from '../../daemonClient';
-import { checkCli, COPY_LAST_BOTH, COPY_LAST_OUTPUT } from '../../extension';
+import { checkCli, COPY_LAST_BOTH, COPY_LAST_OUTPUT, SEND_LAST_TO_AI } from '../../extension';
 import type { ClipcmdApi, StartResult } from '../../extension';
 
 const EXTENSION_ID = 'djain912.clipcmd';
@@ -265,12 +265,66 @@ suite('clipcmd extension (in VS Code)', () => {
     }
   });
 
+  test('[→ AI] text for a terminal running an agent is pasted into it', async function () {
+    this.timeout(60000);
+    // A stand-in for Claude Code: asks for bracketed paste, records what it receives
+    const received = path.join(scratch, 'agent-input.txt');
+    const agent = path.join(scratch, 'agent.js');
+    fs.writeFileSync(
+      agent,
+      `const fs = require('fs');
+process.stdout.write('\\x1b[?2004hagent> ');
+process.stdin.setRawMode(true);
+process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d));`
+    );
+    // Node.js from PATH (the one running these tests)
+    const exe = process.platform === 'win32' ? 'node.exe' : 'node';
+    const node = (process.env.PATH ?? '')
+      .split(path.delimiter)
+      .map((dir) => path.join(dir, exe))
+      .find((file) => fs.existsSync(file));
+    assert.ok(node, 'node is not on PATH');
+    const terminal = vscode.window.createTerminal({ name: 'clipcmd-agent-test', shellPath: node, shellArgs: [agent] });
+    terminal.show();
+    const saved = await vscode.env.clipboard.readText();
+    try {
+      const pid = await Promise.race([terminal.processId, new Promise<undefined>((r) => setTimeout(() => r(undefined), 15000))]);
+      assert.ok(pid, 'the agent terminal did not start');
+      const sessions = path.join(path.dirname(portFile()), 'sessions');
+      fs.mkdirSync(sessions, { recursive: true });
+      await new Promise((r) => setTimeout(r, 1500)); // the agent is up and has asked for bracketed paste
+      fs.writeFileSync(
+        path.join(sessions, `${pid}.send`),
+        JSON.stringify({ mode: 'paste', text: 'I ran this:\n$ npm test\nfailed', at: Date.now() })
+      );
+      const deadline = Date.now() + 15000;
+      let got = '';
+      while (Date.now() < deadline) {
+        got = fs.existsSync(received) ? fs.readFileSync(received, 'utf8') : '';
+        if (got.includes('\x1b[201~')) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.equal(got, '\x1b[200~I ran this:\r$ npm test\rfailed\x1b[201~');
+      assert.equal(fs.existsSync(path.join(sessions, `${pid}.send`)), false);
+      assert.equal(vscode.window.activeTerminal, terminal);
+    } finally {
+      terminal.dispose();
+      await vscode.env.clipboard.writeText(saved);
+    }
+  });
+
   test('contributes its commands and settings', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_ID)!;
     const contributed = extension.packageJSON.contributes.commands as Array<{ command: string; category?: string }>;
     assert.deepEqual(
       contributed.map((c) => `${c.category}: ${c.command}`),
-      [`clipcmd: ${COMMAND}`, `clipcmd: ${START_COMMAND}`, `clipcmd: ${COPY_LAST_OUTPUT}`, `clipcmd: ${COPY_LAST_BOTH}`]
+      [
+        `clipcmd: ${COMMAND}`,
+        `clipcmd: ${START_COMMAND}`,
+        `clipcmd: ${COPY_LAST_OUTPUT}`,
+        `clipcmd: ${COPY_LAST_BOTH}`,
+        `clipcmd: ${SEND_LAST_TO_AI}`,
+      ]
     );
     assert.deepEqual(extension.packageJSON.contributes.keybindings, [
       { command: COPY_LAST_OUTPUT, key: 'shift+alt+c', when: 'terminalFocus' },

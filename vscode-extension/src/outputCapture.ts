@@ -5,16 +5,18 @@ import type { TerminalHistory } from './lastOutput';
 
 /**
  * The button line the clipcmd hooks print after each command, with or
- * without the exit marker (✓, ✗ exit 1), and the one-time hint. The same
- * pattern as BUTTONS_LINE in the CLI (cli/src/daemon/osc8.ts).
+ * without the exit marker (✓, ✗ exit 1) and the [→ AI] button, and the
+ * one-time hint. The same pattern as BUTTONS_LINE in the CLI
+ * (cli/src/daemon/osc8.ts).
  */
-const CLIPCMD_LINE = /^((?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]|clipcmd: .*)\s*$/;
+const CLIPCMD_LINE = /^((?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\](?: \[\S AI\])?|clipcmd: .*)\s*$/;
 
 /**
  * Announces the extension; `marker=1` tells the daemon this version
- * recognizes button lines that start with the exit marker.
+ * recognizes button lines that start with the exit marker, `agent=1` that
+ * it recognizes the [→ AI] button and delivers its text (agentInbox.ts).
  */
-export const CLIENT_PATH = '/client?kind=vscode&marker=1';
+export const CLIENT_PATH = '/client?kind=vscode&marker=1&agent=1';
 
 /** Keep at most this much output per command. */
 const MAX_OUTPUT_CHARS = 1024 * 1024;

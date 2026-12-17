@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   isProcessAlive,
   parsePortFile,
+  readHistoryKey,
   readPortFile,
   removePortFileIfOwned,
+  writeHistoryKey,
   writePortFile,
 } from '../portFile';
 import { makeTempDir, removeDir } from '../../../test/helpers';
@@ -75,5 +77,30 @@ describe('isProcessAlive', () => {
     expect(isProcessAlive(process.pid)).toBe(true);
     const child = spawnSync(process.execPath, ['-e', '0']);
     expect(isProcessAlive(child.pid as number)).toBe(false);
+  });
+});
+
+describe('the /history key', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = makeTempDir();
+  });
+  afterEach(() => removeDir(dir));
+
+  it('is new on every write and private to this user', () => {
+    const file = path.join(dir, 'sub', 'history-key');
+    const first = writeHistoryKey(file);
+    expect(first).toMatch(/^[0-9a-f]{48}$/);
+    expect(readHistoryKey(file)).toBe(first);
+    const second = writeHistoryKey(file);
+    expect(second).not.toBe(first);
+    expect(readHistoryKey(file)).toBe(second);
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('reads nothing from a missing or odd file', () => {
+    expect(readHistoryKey(path.join(dir, 'missing'))).toBeUndefined();
+    fs.writeFileSync(path.join(dir, 'odd'), 'not a key');
+    expect(readHistoryKey(path.join(dir, 'odd'))).toBeUndefined();
   });
 });

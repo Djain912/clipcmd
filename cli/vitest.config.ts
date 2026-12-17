@@ -4,8 +4,9 @@ import { defineConfig } from 'vitest/config'
 
 /**
  * Tests must never touch the user's real setup: `clipcmd init` registers a URL
- * scheme (HKCU on Windows, a .desktop file on Linux, an app on macOS) and
- * edits Windows Terminal's settings in %LOCALAPPDATA%, and the shell hooks
+ * scheme (HKCU on Windows, a .desktop file on Linux, an app on macOS),
+ * edits Windows Terminal's settings in %LOCALAPPDATA% and the MCP config of
+ * AI agents and editors (Cursor, VS Code, Claude, ...), and the shell hooks
  * start daemons and wrap themselves in `clipcmd shell`. Every test process
  * (and everything it spawns) gets a throwaway scheme name, empty data
  * directories and a scratch config directory, with hook auto-start and
@@ -18,6 +19,7 @@ export const FAKE_XDG_DATA_HOME = path.join(os.tmpdir(), 'clipcmd-vitest-xdg-dat
 export const FAKE_XDG_CONFIG_HOME = path.join(os.tmpdir(), 'clipcmd-vitest-xdg-config')
 export const FAKE_CONFIG_DIR = path.join(os.tmpdir(), 'clipcmd-vitest-config')
 export const FAKE_POWERSHELL_PROFILE = path.join(os.tmpdir(), 'clipcmd-vitest-profile', 'profile.ps1')
+export const FAKE_AGENT_HOME = path.join(os.tmpdir(), 'clipcmd-vitest-agents')
 
 export default defineConfig({
   test: {
@@ -43,6 +45,8 @@ export default defineConfig({
       XDG_DATA_HOME: FAKE_XDG_DATA_HOME,
       // fish's config.fish and xdg-mime's mimeapps.list live here
       XDG_CONFIG_HOME: FAKE_XDG_CONFIG_HOME,
+      // Agent and editor configs (Cursor, VS Code, Claude, Codex, ...) go here; the real `claude` CLI is never run
+      CLIPCMD_AGENT_HOME: FAKE_AGENT_HOME,
       // Still needed to find the installed VS Code's shell-integration scripts
       CLIPCMD_TEST_REAL_LOCALAPPDATA: process.env.LOCALAPPDATA ?? '',
     },

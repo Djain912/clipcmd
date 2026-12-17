@@ -9,6 +9,12 @@ import { buildButtonsString, buildOsc8Button, LinkScheme } from './osc8';
 import { EXTENSION_INSTALL, EXTENSION_URL } from '../installer/vscode';
 import type { ButtonLinks } from '../shared/windowsShortcuts';
 import { removePortFileIfOwned, writePortFile } from '../config/portFile';
+import { getSessionsDir } from '../config/paths';
+import { agentOf, formatForAgent } from '../shared/agents';
+import { deliver } from '../shared/agentInbox';
+
+/** The `term` hooks send from the Claude desktop app's terminal (TERM_PROGRAM). */
+export const CLAUDE_DESKTOP_TERM = 'claude-desktop';
 
 /** Session used by hooks that do not send a `sid` parameter. */
 export const DEFAULT_SESSION_ID = 'default';
@@ -21,6 +27,9 @@ const CLIENT_TTL_MS = 5 * 60 * 1000;
 
 /** /output bodies larger than this are rejected. */
 const MAX_OUTPUT_BODY_BYTES = 16 * 1024 * 1024;
+
+/** A command line that only ends the shell: it never finishes, so it is not tracked as running. */
+const EXIT_COMMAND = /^\s*(?:exit|logout)(?:\s+-?\d+)?\s*;?\s*$/i;
 
 type RouteHandler = (
   query: URLSearchParams,
@@ -35,6 +44,8 @@ export interface DaemonServerOptions {
   host?: string;
   /** Write the Port_File after binding (default true). */
   writePortFile?: boolean;
+  /** When set, /history answers only requests with this X-Clipcmd-Key header. */
+  historyKey?: string;
   /** Receives operational errors. */
   log?: (message: string) => void;
   /** Called after /shutdown has closed the server. */
@@ -49,12 +60,20 @@ export interface DaemonServerOptions {
   now?: () => number;
   /** Button shortcuts (see shared/windowsShortcuts.ts); Windows only. */
   buttonLinks?: ButtonLinks;
-  /** A how-to-click tip for a session's first buttons, or undefined for none. */
-  clickTip?: () => string | undefined;
+  /** A how-to-click tip for a session's first buttons (given its terminal), or undefined for none. */
+  clickTip?: (term: string | undefined) => string | undefined;
   /** Confirms a successful click to the user ("Copied command"); see shared/copyFeedback.ts. */
   onCopied?: (message: string) => void;
   /** Start each button line with ✓ or ✗ exit N (default true). */
   exitMarker?: boolean;
+  /** Add the [→ AI] button after commands with output (default true). */
+  agentButton?: boolean;
+  /** Hide secrets in what goes to AI agents (default true). */
+  hideSecrets?: boolean;
+  /** More commands that start a terminal agent (config "agents"). */
+  agents?: readonly string[];
+  /** Folder of the sessions' inbox files (default: ~/.config/clipcmd/sessions). */
+  sessionsDir?: () => string;
 }
 
 /** Formats one block as `$ {command}\n{output}`. */
@@ -90,6 +109,13 @@ export class DaemonServer {
    */
   private readonly currentBlocks = new Map<string, Block>();
 
+  /**
+   * Sessions inside `clipcmd shell`. Its session file goes away when the
+   * session ends, which tells the daemon that the session's running command
+   * (`exit`, an agent in a closed tab, ...) is not running anymore.
+   */
+  private readonly wrappedSessions = new Set<string>();
+
   /** Sessions that were already told how to enable output capture. */
   private readonly hintedSessions = new Set<string>();
 
@@ -106,6 +132,15 @@ export class DaemonServer {
    */
   private markerlessVscodeSeenAt = -Infinity;
 
+  /**
+   * When an extension that can take text for an agent (0.0.5 and newer) last
+   * checked in, and when one that cannot did: that one would also leave an
+   * [→ AI] button line in copied output, so VS Code terminals get no [→ AI]
+   * button while it is around.
+   */
+  private agentVscodeSeenAt = -Infinity;
+  private agentlessVscodeSeenAt = -Infinity;
+
   private readonly routes: Record<string, RouteHandler> = {
     '/start': (q, r) => this.handleStart(q, r),
     '/end': (q, r) => this.handleEnd(q, r),
@@ -113,6 +148,8 @@ export class DaemonServer {
     '/copy-last': (q, r, req) => this.handleCopyLast(q, r, req),
     '/select': (q, r, req) => this.handleSelect(q, r, req),
     '/copy-selected': (q, r, req) => this.handleCopySelected(q, r, req),
+    '/send': (q, r, req) => this.handleSend(q, r, req),
+    '/history': (q, r, req) => this.handleHistory(q, r, req),
     '/output': (q, r, req) => this.handleOutput(q, r, req),
     '/client': (q, r) => this.handleClient(q, r),
     '/health': (q, r) => this.handleHealth(q, r),
@@ -128,9 +165,14 @@ export class DaemonServer {
   private readonly maxOutputBytes: number;
   private readonly now: () => number;
   private readonly buttonLinks: ButtonLinks | undefined;
-  private readonly clickTip: () => string | undefined;
+  private readonly clickTip: (term: string | undefined) => string | undefined;
   private readonly onCopied: (message: string) => void;
   private readonly exitMarker: boolean;
+  private readonly agentButton: boolean;
+  private readonly hideSecrets: boolean;
+  private readonly agents: readonly string[];
+  private readonly sessionsDir: () => string;
+  private readonly historyKey: string | undefined;
 
   constructor(
     private readonly ringBuffer: RingBuffer,
@@ -152,6 +194,11 @@ export class DaemonServer {
     this.clickTip = options.clickTip ?? (() => undefined);
     this.onCopied = options.onCopied ?? (() => {});
     this.exitMarker = options.exitMarker ?? true;
+    this.agentButton = options.agentButton ?? true;
+    this.hideSecrets = options.hideSecrets ?? true;
+    this.agents = options.agents ?? [];
+    this.sessionsDir = options.sessionsDir ?? getSessionsDir;
+    this.historyKey = options.historyKey;
   }
 
   /** Tells the user the click worked; a failing confirmation never fails the copy. */
@@ -319,6 +366,11 @@ export class DaemonServer {
       const oldest = this.currentBlocks.keys().next().value as string;
       await this.finalizeSession(oldest, null);
     }
+    // `exit` ends the shell, so no /end follows (if it does, it shows nothing)
+    if (EXIT_COMMAND.test(cmd)) {
+      send(res, 200, 'OK');
+      return;
+    }
 
     const block: Block = {
       id: randomUUID(),
@@ -335,8 +387,28 @@ export class DaemonServer {
 
     this.capture.startCapture(block.id, sid);
     this.currentBlocks.set(sid, block);
+    if (this.capture.isCapturing?.(sid)) this.wrappedSessions.add(sid);
 
     send(res, 200, 'OK');
+  }
+
+  /**
+   * Forgets the running commands of `clipcmd shell` sessions that ended: the
+   * wrapper removes its session file when its shell exits or its terminal is
+   * closed. Their commands never finish, and an agent running there must not
+   * get [→ AI] text (it would be lost).
+   */
+  private dropEndedSessions(): void {
+    for (const sid of this.wrappedSessions) {
+      if (this.capture.isCapturing?.(sid)) continue;
+      this.wrappedSessions.delete(sid);
+      const block = this.currentBlocks.get(sid);
+      if (!block) continue;
+      this.currentBlocks.delete(sid);
+      Promise.resolve()
+        .then(() => this.capture.endCapture(block.id))
+        .catch(() => undefined);
+    }
   }
 
   /**
@@ -366,7 +438,9 @@ export class DaemonServer {
     }
 
     const withOutput = this.outputAvailable(block);
-    const scheme = this.linkScheme();
+    // The Claude desktop app's terminal opens only web links: it shows file://
+    // links in its file pane and ignores clipcmd:// ones.
+    const scheme = block.term === CLAUDE_DESKTOP_TERM ? 'http' : this.linkScheme();
     // Windows Terminal cannot open clipcmd:// links, and it cannot always be
     // detected (no WT_SESSION when it is the default terminal and adopts a
     // window started from the Start menu). Buttons are shortcuts everywhere on
@@ -378,11 +452,16 @@ export class DaemonServer {
         : undefined;
     const marker =
       this.exitMarker && !(block.term === 'vscode' && this.now() - this.markerlessVscodeSeenAt < CLIENT_TTL_MS);
-    let body = buildButtonsString(block, this.port, { scheme, withOutput, wrap, marker });
+    const agent =
+      this.agentButton &&
+      withOutput &&
+      agentOf(block.command, this.agents) === undefined &&
+      !(block.term === 'vscode' && this.now() - this.agentlessVscodeSeenAt < CLIENT_TTL_MS);
+    let body = buildButtonsString(block, this.port, { scheme, withOutput, wrap, marker, agent });
     if (!this.tippedSessions.has(sid)) {
       if (this.tippedSessions.size >= 1024) this.tippedSessions.clear();
       this.tippedSessions.add(sid);
-      const tip = this.clickTip();
+      const tip = this.clickTip(block.term);
       if (tip) body += `\x1b[2m${tip}\x1b[0m\n`;
     }
     if (!withOutput && !this.hintedSessions.has(sid)) {
@@ -562,6 +641,154 @@ export class DaemonServer {
   }
 
   /**
+   * /send?id=.. — the [→ AI] button; /send?sid=.. sends the session's newest
+   * command with output (the VS Code command). Puts the command and its output
+   * (secrets hidden) on the clipboard, then hands it on:
+   * 1. to a terminal agent (claude, codex, ...) running where clipcmd can type
+   *    into it: inside `clipcmd shell`, or in VS Code with the extension.
+   *    The agent gets it as a paste, so nothing is submitted.
+   * 2. else, for a VS Code terminal with the extension, to the editor's chat;
+   * 3. else it stays on the clipboard, to paste into any chat.
+   */
+  private async handleSend(
+    query: URLSearchParams,
+    res: http.ServerResponse,
+    req: http.IncomingMessage
+  ): Promise<void> {
+    const id = query.get('id');
+    let block: Block | undefined;
+    if (id) {
+      block = this.ringBuffer.get(id);
+      if (!block) {
+        reply(req, res, 404, 'That command is no longer in clipcmd\'s history.');
+        return;
+      }
+    } else if (query.has('sid')) {
+      const sid = this.sessionId(query);
+      block = this.ringBuffer
+        .getAll()
+        .reverse()
+        .find((b) => b.sessionId === sid && b.output.trim() !== '' && agentOf(b.command, this.agents) === undefined);
+      if (!block) {
+        reply(req, res, 404, 'No command with output has finished in this terminal yet.');
+        return;
+      }
+    } else {
+      reply(req, res, 400, 'Missing required query parameter: id or sid');
+      return;
+    }
+
+    const { text, hidden } = formatForAgent(block, { hideSecrets: this.hideSecrets });
+    const target = this.agentFor(block);
+    const now = this.now();
+    try {
+      await this.clipboard.write(text);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.log(`Clipboard write failed: ${message}`);
+      // The clipboard is only a backup when there is somewhere to send it
+      if (!target && !this.sendsToChat(block)) {
+        reply(req, res, 500, `Clipboard write failed: ${message}`);
+        return;
+      }
+    }
+
+    const secrets = hidden > 0 ? ` (${hidden} secret${hidden === 1 ? '' : 's'} hidden)` : '';
+    try {
+      if (target) {
+        deliver(this.sessionsDir(), target.sessionId as string, { mode: 'paste', text, at: now });
+        reply(req, res, 200, `Sent to ${target.agent}${secrets}`);
+        this.confirm(`Sent to ${target.agent}${secrets}`);
+        return;
+      }
+      if (this.sendsToChat(block)) {
+        deliver(this.sessionsDir(), block.sessionId as string, { mode: 'chat', text, at: now });
+        reply(req, res, 200, `Sent to the chat in VS Code${secrets}`);
+        return; // the extension confirms in VS Code
+      }
+    } catch (err) {
+      this.log(`Could not hand the text to the agent: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    reply(req, res, 200, `Copied for AI: paste it into your agent's chat${secrets}`);
+    this.confirm(`Copied for AI${secrets}: paste into your agent`);
+  }
+
+  /** The extension of this VS Code terminal can take text for its chat. */
+  private sendsToChat(block: Block): boolean {
+    return block.term === 'vscode' && block.sessionId !== undefined && this.now() - this.agentVscodeSeenAt < CLIENT_TTL_MS;
+  }
+
+  /**
+   * The running terminal agent that should get this command: one that clipcmd
+   * can type into, preferably working in the folder the command ran in (or
+   * a folder above it), else the most recently started one.
+   */
+  private agentFor(block: Block): { agent: string; sessionId: string } | undefined {
+    this.dropEndedSessions();
+    const vscodeTakes = this.now() - this.agentVscodeSeenAt < CLIENT_TTL_MS;
+    const candidates: Array<{ agent: string; block: Block }> = [];
+    for (const running of this.currentBlocks.values()) {
+      const agent = agentOf(running.command, this.agents);
+      if (!agent || !running.sessionId) continue;
+      const reachable = this.capture.isCapturing?.(running.sessionId) || (running.term === 'vscode' && vscodeTakes);
+      if (reachable) candidates.push({ agent, block: running });
+    }
+    if (candidates.length === 0) return undefined;
+    const inFolder = candidates.filter((c) => isSameOrInside(block.pwd, c.block.pwd));
+    const pool = inFolder.length > 0 ? inFolder : candidates;
+    const best = pool.reduce((a, b) => (b.block.timestamp >= a.block.timestamp ? b : a));
+    return { agent: best.agent, sessionId: best.block.sessionId as string };
+  }
+
+  /**
+   * /history — finished commands, newest first, as JSON (for `clipcmd mcp`).
+   * ?limit=N (default 20), ?failed=1 for failures only, ?id=.. for one
+   * command. Output is included for ?id=.., or with ?output=1 for up to 10.
+   */
+  private handleHistory(query: URLSearchParams, res: http.ServerResponse, req: http.IncomingMessage): void {
+    if (this.historyKey !== undefined && req.headers['x-clipcmd-key'] !== this.historyKey) {
+      send(res, 403, 'Missing or wrong X-Clipcmd-Key (see ~/.config/clipcmd/history-key)');
+      return;
+    }
+    const id = query.get('id');
+    const limitParam = query.get('limit');
+    if (limitParam !== null && !/^\d{1,4}$/.test(limitParam)) {
+      send(res, 400, 'Invalid limit');
+      return;
+    }
+    const limit = Math.max(1, Math.min(Number(limitParam ?? 20), 1000));
+    const withOutput = id !== null || (query.get('output') === '1' && limit <= 10);
+    this.dropEndedSessions();
+    let blocks = this.ringBuffer.getAll().reverse();
+    if (id !== null) blocks = blocks.filter((b) => b.id === id);
+    if (query.get('failed') === '1') blocks = blocks.filter((b) => b.exitCode !== null && b.exitCode !== 0);
+    const commands = blocks.slice(0, limit).map((b) => ({
+      id: b.id,
+      command: b.command,
+      pwd: b.pwd,
+      exitCode: b.exitCode,
+      finishedAt: b.timestamp,
+      session: b.sessionId ?? null,
+      terminal: b.term ?? null,
+      outputChars: b.output.length,
+      ...(withOutput ? { output: b.output } : {}),
+    }));
+    const running = [...this.currentBlocks.values()].map((b) => ({
+      command: b.command,
+      pwd: b.pwd,
+      startedAt: b.timestamp,
+      session: b.sessionId ?? null,
+      terminal: b.term ?? null,
+      agent: agentOf(b.command, this.agents) ?? null,
+    }));
+    if (id !== null && commands.length === 0) {
+      send(res, 404, JSON.stringify({ error: 'That command is no longer in clipcmd\'s history.' }), 'application/json');
+      return;
+    }
+    send(res, 200, JSON.stringify({ commands, running }), 'application/json');
+  }
+
+  /**
    * POST /output — output captured outside the daemon, as plain text:
    * - `clipcmd shell` sends ?sid=..&seq=.. (the hook's command counter), which
    *   identifies the command exactly, even if it arrives just before /end.
@@ -638,7 +865,8 @@ export class DaemonServer {
 
   /**
    * /client?kind=vscode — the VS Code extension announces itself; `marker=1`
-   * says it recognizes button lines that start with the exit marker.
+   * says it recognizes button lines that start with the exit marker, `agent=1`
+   * that it takes text for agents (and recognizes the [→ AI] button).
    */
   private handleClient(query: URLSearchParams, res: http.ServerResponse): void {
     if (query.get('kind') !== 'vscode') {
@@ -647,6 +875,8 @@ export class DaemonServer {
     }
     this.vscodeSeenAt = this.now();
     if (query.get('marker') !== '1') this.markerlessVscodeSeenAt = this.vscodeSeenAt;
+    if (query.get('agent') === '1') this.agentVscodeSeenAt = this.vscodeSeenAt;
+    else this.agentlessVscodeSeenAt = this.vscodeSeenAt;
     send(res, 200, JSON.stringify({ status: 'ok' }), 'application/json');
   }
 
@@ -710,6 +940,19 @@ export class DaemonServer {
       removePortFileIfOwned(process.pid);
     }
   }
+}
+
+/** `dir` is `folder` or inside it (case-insensitive for Windows paths). */
+function isSameOrInside(dir: string, folder: string): boolean {
+  const windows = /^[A-Za-z]:[\\/]|\\/.test(folder);
+  const norm = (p: string) => {
+    const unified = windows ? p.replace(/\//g, '\\').toLowerCase() : p;
+    return unified.replace(/[\\/]+$/, '');
+  };
+  const d = norm(dir);
+  const f = norm(folder);
+  const sep = windows ? '\\' : '/';
+  return d === f || d.startsWith(f + sep) || f === '';
 }
 
 function parseSeq(value: string | null): number | undefined {

@@ -111,6 +111,15 @@ describe('ConfigManager', () => {
     expect(JSON.parse(fs.readFileSync(getConfigFile(), 'utf8'))).toEqual(config);
   });
 
+  it('accepts a list of extra agent commands, and nothing else there', () => {
+    expect(normalizeConfig({ agents: ['my-agent', 'Tool.v2'] }).agents).toEqual(['my-agent', 'Tool.v2']);
+    for (const bad of ['claude', ['rm -rf /'], [1], ['../x'], Array(51).fill('a')]) {
+      const warnings: string[] = [];
+      expect(normalizeConfig({ agents: bad }, (w) => warnings.push(w)).agents).toEqual([]);
+      expect(warnings[0]).toMatch(/expected a list of command names/);
+    }
+  });
+
   it('round-trips any valid config', () => {
     fc.assert(
       fc.property(
@@ -123,6 +132,9 @@ describe('ConfigManager', () => {
           copyFeedback: fc.boolean(),
           exitMarker: fc.boolean(),
           copyKey: fc.boolean(),
+          agentButton: fc.boolean(),
+          hideSecrets: fc.boolean(),
+          agents: fc.array(fc.stringMatching(/^[a-z][a-z0-9._-]{0,20}$/), { maxLength: 5 }),
         }),
         (config: ClipCmdConfig) => {
           ConfigManager.save(config);

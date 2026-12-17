@@ -25,6 +25,7 @@ describe('parseButtonUrl', () => {
     ['clipcmd:copy?id=1', { action: 'copy', query: 'id=1' }],
     ['CLIPCMD://SELECT?id=1', { action: 'select', query: 'id=1' }],
     ['clipcmd://copy-selected', { action: 'copy-selected', query: '' }],
+    ['clipcmd://send?id=ab-12', { action: 'send', query: 'id=ab-12' }],
     ['  clipcmd://select?id=1  ', { action: 'select', query: 'id=1' }],
   ])('accepts %j', (url, expected) => {
     expect(parseButtonUrl(url)).toEqual(expected);

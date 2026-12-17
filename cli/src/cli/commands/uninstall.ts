@@ -1,8 +1,9 @@
 /**
  * `clipcmd uninstall [shell | --all]` command
  * Removes the clipcmd shell hook from the shell's config file. `--all`
- * removes clipcmd from every shell, removes the link handler and stops the
- * daemon — run it before `npm uninstall -g clipcmd`.
+ * removes clipcmd from every shell and from the AI agents' MCP settings,
+ * removes the link handler and stops the daemon — run it before
+ * `npm uninstall -g clipcmd`.
  */
 import { getConfigDir } from '../../config/paths';
 import { resolveShellArg, SUPPORTED_SHELLS, UnsupportedShellError } from '../../installer/shellDetector';
@@ -10,6 +11,7 @@ import type { SupportedShell } from '../../installer/shellDetector';
 import { getConfigPath, isInstalled, MalformedHookBlockError, uninstall } from '../../installer/installer';
 import { isProtocolHandlerInstalled, unregisterProtocolHandler, urlScheme } from '../../installer/protocolHandler';
 import { disallowSchemeInWindowsTerminal } from '../../installer/windowsTerminal';
+import { removeFromAgentClients } from '../../installer/agentClients';
 import { stopDaemon } from './stop';
 
 function removeLinkHandler(): void {
@@ -41,6 +43,13 @@ async function uninstallAll(): Promise<number> {
     }
   }
   removeLinkHandler();
+  for (const { client, status, detail } of removeFromAgentClients()) {
+    if (status === 'removed') console.log(`Removed clipcmd's MCP server from ${client.name}.`);
+    else {
+      failed = true;
+      console.error(`Could not remove clipcmd's MCP server from ${client.name}: ${detail}`);
+    }
+  }
 
   const stopped = await stopDaemon();
   if (stopped.status === 'stopped') console.log('Stopped the daemon.');

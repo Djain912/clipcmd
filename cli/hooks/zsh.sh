@@ -14,10 +14,11 @@ _clipcmd_port_file="$_clipcmd_dir/port"
 
 # `clipcmd shell` sets CLIPCMD_SESSION; it captures this session's output
 _clipcmd_session="${CLIPCMD_SESSION:-$$}"
-# The terminal decides which links the buttons need (Windows Terminal: shortcuts)
+# The terminal decides which links the buttons need (Windows Terminal: shortcuts,
+# Claude desktop app: web links, the only kind its terminal opens)
 _clipcmd_term=""
-if [[ "${TERM_PROGRAM:-}" == vscode ]]; then
-  _clipcmd_term=vscode
+if [[ "${TERM_PROGRAM:-}" == vscode || "${TERM_PROGRAM:-}" == claude-desktop ]]; then
+  _clipcmd_term=$TERM_PROGRAM
 elif [[ -n "${WT_SESSION:-}" ]]; then
   _clipcmd_term=wt
 fi

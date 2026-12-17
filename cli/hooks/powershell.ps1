@@ -23,8 +23,9 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
     # `clipcmd shell` sets CLIPCMD_SESSION; it captures this session's output
     Session          = if ($env:CLIPCMD_SESSION) { $env:CLIPCMD_SESSION } else { "$PID" }
     InClipcmdShell   = [bool]$env:CLIPCMD_SESSION
-    # The terminal decides which links the buttons need (Windows Terminal: shortcuts)
-    Term             = if ($env:TERM_PROGRAM -eq 'vscode') { 'vscode' } elseif ($env:WT_SESSION) { 'wt' } else { '' }
+    # The terminal decides which links the buttons need (Windows Terminal: shortcuts,
+    # Claude desktop app: web links, the only kind its terminal opens)
+    Term             = if ($env:TERM_PROGRAM -in 'vscode', 'claude-desktop') { $env:TERM_PROGRAM.ToLowerInvariant() } elseif ($env:WT_SESSION) { 'wt' } else { '' }
     Seq              = 0
     Started          = $false
     RetryAt          = [datetime]::MinValue

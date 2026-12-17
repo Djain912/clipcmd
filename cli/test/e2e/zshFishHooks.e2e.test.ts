@@ -88,11 +88,13 @@ for (const shell of SHELLS) {
       await run('echo one', { WT_SESSION: 'wt-1' });
       await run('echo two', { WT_SESSION: 'wt-1', TERM_PROGRAM: 'vscode' });
       await run('echo three');
+      await run('echo four', { TERM_PROGRAM: 'claude-desktop' });
       const recorded = daemon.ringBuffer.getAll().filter((b) => b.command !== 'exit');
       expect(recorded.map((b) => [b.command, b.term])).toEqual([
         ['echo one', 'wt'],
         ['echo two', 'vscode'],
         ['echo three', undefined],
+        ['echo four', 'claude-desktop'],
       ]);
     });
 

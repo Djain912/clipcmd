@@ -261,10 +261,12 @@ for (const edition of EDITIONS) {
       await runPs(PROMPT + HOOK, ['Write-Output one'], { env: { WT_SESSION: 'wt-1' } });
       await runPs(PROMPT + HOOK, ['Write-Output two'], { env: { WT_SESSION: 'wt-1', TERM_PROGRAM: 'vscode' } });
       await runPs(PROMPT + HOOK, ['Write-Output three']);
+      await runPs(PROMPT + HOOK, ['Write-Output four'], { env: { TERM_PROGRAM: 'claude-desktop' } });
       expect(daemon.ringBuffer.getAll().map((b) => [b.command, b.term])).toEqual([
         ['Write-Output one', 'wt'],
         ['Write-Output two', 'vscode'],
         ['Write-Output three', undefined],
+        ['Write-Output four', 'claude-desktop'],
       ]);
     }, 180000);
 

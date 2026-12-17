@@ -28,11 +28,11 @@ export function urlScheme(): string {
 export const DEFAULT_SCHEME = 'clipcmd';
 
 /** Button actions a link may trigger. */
-const ACTIONS = ['copy', 'select', 'copy-selected'];
+const ACTIONS = ['copy', 'select', 'copy-selected', 'send'];
 
 /**
  * Parses a button link such as clipcmd://copy?id=..&type=cmd. Windows may
- * normalize it to clipcmd://copy/?id=..; only the three button actions with a
+ * normalize it to clipcmd://copy/?id=..; only the button actions with a
  * plain query string are accepted.
  */
 export function parseButtonUrl(url: string): { action: string; query: string } | undefined {
@@ -59,12 +59,12 @@ export function getHandlerScriptPath(): string {
   return path.join(getProtocolDir(), 'open.js');
 }
 
-/** The JScript handler. It only forwards the three button actions, with a plain query string. */
+/** The JScript handler. It only forwards the button actions, with a plain query string. */
 export function handlerScript(portFile: string): string {
   const portFileLiteral = JSON.stringify(portFile);
   return [
     '// clipcmd:// link handler, written by `clipcmd init`. Runs under wscript.exe (no window).',
-    '// Forwards clipcmd://copy?id=..&type=.. and clipcmd://select?id=.. to the clipcmd daemon.',
+    '// Forwards clipcmd://copy?id=..&type=.., clipcmd://select?id=.. and clipcmd://send?id=.. to the clipcmd daemon.',
     `var PORT_FILE = ${portFileLiteral};`,
     'function main() {',
     '  if (WScript.Arguments.length < 1) return;',
@@ -72,7 +72,7 @@ export function handlerScript(portFile: string): string {
     '  var m = /^[a-z][a-z0-9.+-]*:\\/*([a-z-]+)\\/?\\??(.*)$/i.exec(String(WScript.Arguments(0)));',
     '  if (!m) return;',
     '  var action = m[1].toLowerCase();',
-    '  if (action != "copy" && action != "select" && action != "copy-selected") return;',
+    '  if (action != "copy" && action != "select" && action != "copy-selected" && action != "send") return;',
     '  var query = m[2];',
     '  if (!/^[A-Za-z0-9._~%&=-]*$/.test(query)) return;',
     '  var fso = new ActiveXObject("Scripting.FileSystemObject");',
@@ -98,6 +98,24 @@ function run(file: string, args: string[]): { ok: boolean; output: string } {
     ok: result.status === 0,
     output: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? result.error.message : ''}`.trim(),
   };
+}
+
+/**
+ * Rewrites the Windows handler script when an older clipcmd wrote it (one
+ * that does not forward [→ AI] clicks). Only touches an existing script, so
+ * it never registers anything; returns true when it rewrote it.
+ */
+export function refreshHandlerScript(): boolean {
+  if (process.platform !== 'win32') return false;
+  const script = getHandlerScriptPath();
+  const wanted = handlerScript(getPortFile());
+  try {
+    if (fs.readFileSync(script, 'utf8') === wanted) return false;
+    fs.writeFileSync(script, wanted, 'utf8');
+    return true;
+  } catch {
+    return false; // not registered, or not writable
+  }
 }
 
 function registerWindows(scheme: string): string | undefined {

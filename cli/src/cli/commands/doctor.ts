@@ -11,6 +11,7 @@ import { getConfigFile, getLogFile } from '../../config/paths';
 import { getHookFilePath, getConfigPath, isInstalled } from '../../installer/installer';
 import { blocksProfileScripts, getPowerShellInfo } from '../../installer/powershell';
 import {
+  cliEntry,
   desktopEntry,
   getHandlerScriptPath,
   getRegisteredCommand,
@@ -21,6 +22,7 @@ import {
 import { isPowerShell, SUPPORTED_SHELLS, SupportedShell } from '../../installer/shellDetector';
 import { findWindowsTerminalSettings, parseJsonc } from '../../installer/windowsTerminal';
 import { EXTENSION_INSTALL, getVscodeStatus } from '../../installer/vscode';
+import { agentClientStatus, defaultAgentEnv, jetBrainsInstalled } from '../../installer/agentClients';
 import { describePid, getDaemonState } from '../../shared/daemonClient';
 import { getShortcutTemplatePath } from '../../shared/windowsShortcuts';
 import { loadNodePty } from '../../shared/nodePty';
@@ -191,6 +193,39 @@ export async function runChecks(): Promise<Check[]> {
     });
   }
 
+  checks.push(...checkAgents());
+
+  return checks;
+}
+
+/** AI agents and editors that can read the terminal history through `clipcmd mcp`. */
+function checkAgents(): Check[] {
+  const env = defaultAgentEnv();
+  const status = agentClientStatus(env);
+  const checks: Check[] = [];
+  const names = (state: string) => status.filter((s) => s.state === state).map((s) => s.client.name);
+  if (names('ok').length > 0) checks.push({ level: 'ok', title: `AI agents can read your terminal history: ${names('ok').join(', ')}` });
+  if (names('stale').length > 0) {
+    checks.push({
+      level: 'warn',
+      title: `AI agents start clipcmd's MCP server from an old location: ${names('stale').join(', ')}`,
+      fix: 'Run `clipcmd init` to update them (Node.js or clipcmd moved).',
+    });
+  }
+  if (names('missing').length > 0) {
+    checks.push({
+      level: 'info',
+      title: `clipcmd's MCP server is not set up in: ${names('missing').join(', ')}`,
+      fix: 'Run `clipcmd init` to add it.',
+    });
+  }
+  if (jetBrainsInstalled(env)) {
+    checks.push({
+      level: 'info',
+      title: 'JetBrains AI Assistant: add clipcmd under Settings > Tools > AI Assistant > Model Context Protocol (MCP)',
+      fix: `Command: ${process.execPath}, arguments: ${cliEntry()} mcp`,
+    });
+  }
   return checks;
 }
 

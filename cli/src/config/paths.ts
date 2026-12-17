@@ -24,6 +24,15 @@ export function getPortFile(): string {
   return path.join(getConfigDir(), 'port');
 }
 
+/**
+ * The key `/history` asks for (it returns command output): written by the
+ * daemon, readable only by this user, so other accounts on the machine
+ * cannot read the terminal history over 127.0.0.1.
+ */
+export function getHistoryKeyFile(): string {
+  return path.join(getConfigDir(), 'history-key');
+}
+
 export function getLogFile(): string {
   return path.join(getConfigDir(), 'daemon.log');
 }

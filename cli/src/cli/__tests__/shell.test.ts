@@ -4,11 +4,13 @@ import * as path from 'node:path';
 import { Terminal } from '@xterm/headless';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  asPaste,
   EXIT_CANNOT_START,
   extractText,
   findButtonsLine,
   joinSplitAltKeys,
   OutputCapture,
+  PasteModeTracker,
   PtyModule,
   PtyProcess,
   resolveShell,
@@ -17,6 +19,7 @@ import {
   ShellDeps,
 } from '../commands/shell';
 import { makeTempDir, removeDir, waitFor } from '../../../test/helpers';
+import type { AgentMessage } from '../../shared/agentInbox';
 
 const ESC = '\x1b';
 const BEL = '\x07';
@@ -27,6 +30,7 @@ const BUTTONS = `${ESC}]8;;clipcmd://copy?id=1&type=cmd${BEL}[COPY CMD]${ESC}]8;
 class FakePty implements PtyProcess {
   written: string[] = [];
   resizes: Array<[number, number]> = [];
+  kills = 0;
   private dataListener: (data: string) => void = () => {};
   private exitListener: (e: { exitCode: number }) => void = () => {};
   onData(listener: (data: string) => void) {
@@ -40,6 +44,9 @@ class FakePty implements PtyProcess {
   }
   resize(cols: number, rows: number) {
     this.resizes.push([cols, rows]);
+  }
+  kill() {
+    this.kills++;
   }
   emitData(data: string) {
     this.dataListener(data);
@@ -204,6 +211,9 @@ describe('clipcmd shell (PTY wrapper)', () => {
       ancestors: () => [],
       sendOutput: (sid, seq, text) => sent.push([sid, seq, text]),
       ensureDaemon: vi.fn(async () => undefined),
+      takeMessage: () => undefined,
+      inboxPollMs: 10,
+      onHangup: () => () => undefined,
       ...overrides,
     };
     // run() spawns the shell after awaiting ensureDaemon
@@ -310,6 +320,71 @@ describe('clipcmd shell (PTY wrapper)', () => {
     await done;
   });
 
+  it('pastes text from the [→ AI] button into the agent running in the session', async () => {
+    const inbox: Array<AgentMessage | undefined> = [];
+    const asked: string[] = [];
+    const { pty, spawn, deps, spawned } = setup({
+      takeMessage: (sid) => {
+        asked.push(sid);
+        return inbox.shift();
+      },
+    });
+    const done = run([], deps);
+    await spawned();
+    const sessionId = spawn.mock.calls[0][2].env.CLIPCMD_SESSION;
+
+    // The shell prompt has no bracketed paste: the text would run as commands, so it is not typed
+    inbox.push({ mode: 'paste', text: 'rm -rf /\n', at: 0 });
+    await waitFor(() => inbox.length === 0, 2000);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(pty.written).toEqual([]);
+
+    // An agent starts and turns bracketed paste on
+    pty.emitData(`${ESC}[?2004h> `);
+    inbox.push({ mode: 'chat', text: 'for VS Code only', at: 0 });
+    inbox.push({ mode: 'paste', text: 'I ran this:\n$ npm test\nFAIL', at: 0 });
+    await waitFor(() => pty.written.length === 1, 2000);
+    expect(pty.written).toEqual([`${ESC}[200~I ran this:\r$ npm test\rFAIL${ESC}[201~`]);
+    expect(new Set(asked)).toEqual(new Set([sessionId]));
+
+    // A leftover message is removed when the shell exits
+    const leftover = path.join(dir, 'sessions', `${sessionId}.send`);
+    fs.writeFileSync(leftover, '{}');
+    pty.exit(0);
+    await done;
+    expect(fs.existsSync(leftover)).toBe(false);
+  });
+
+  it('removes its session files at once when the terminal is closed, and stops the shell', async () => {
+    let hangup: (() => void) | undefined;
+    let listening = false;
+    const { pty, spawn, deps, spawned } = setup({
+      onHangup: (listener) => {
+        hangup = listener;
+        listening = true;
+        return () => (listening = false);
+      },
+    });
+    const done = run([], deps);
+    await spawned();
+    const sessionId = spawn.mock.calls[0][2].env.CLIPCMD_SESSION;
+    const sessionFile = path.join(dir, 'sessions', `${sessionId}.log`);
+    const inboxFile = path.join(dir, 'sessions', `${sessionId}.send`);
+    fs.writeFileSync(inboxFile, '{}');
+    expect(fs.existsSync(sessionFile)).toBe(true);
+    expect(listening).toBe(true);
+
+    hangup!();
+    // Before the shell has exited: the system may end this process any moment
+    expect(fs.existsSync(sessionFile)).toBe(false);
+    expect(fs.existsSync(inboxFile)).toBe(false);
+    expect(pty.kills).toBe(1);
+
+    pty.exit(129);
+    expect(await done).toBe(129);
+    expect(listening).toBe(false);
+  });
+
   it('passes the detected PowerShell to node-pty on Windows', async () => {
     const { pty, spawn, deps, spawned } = setup({
       platform: 'win32',
@@ -357,6 +432,37 @@ describe('clipcmd shell (PTY wrapper)', () => {
     expect(spawn.mock.calls[0][1]).toEqual(['-l']);
     pty.exit(0);
     await done;
+  });
+});
+
+describe('PasteModeTracker', () => {
+  it('follows bracketed paste mode, also when combined or split across chunks', () => {
+    const tracker = new PasteModeTracker();
+    expect(tracker.enabled).toBe(false);
+    tracker.update(`hello${ESC}[?2004h`);
+    expect(tracker.enabled).toBe(true);
+    tracker.update(`${ESC}[?2004l${ESC}[?1049;2004h`);
+    expect(tracker.enabled).toBe(true);
+    tracker.update(`${ESC}[?1049l`); // another mode
+    expect(tracker.enabled).toBe(true);
+    tracker.update(`text ${ESC}[?20`);
+    tracker.update(`04l more`);
+    expect(tracker.enabled).toBe(false);
+    tracker.update(`${ESC}[`);
+    tracker.update(`?2004h`);
+    expect(tracker.enabled).toBe(true);
+  });
+});
+
+describe('asPaste', () => {
+  it('wraps the text the way a terminal pastes it', () => {
+    expect(asPaste('a\nb\r\nc')).toBe(`${ESC}[200~a\rb\rc${ESC}[201~`);
+  });
+
+  it('cannot end the paste early or type control keys', () => {
+    const pasted = asPaste(`x${ESC}[201~\x03\x04rm -rf ~\x1b[200~`);
+    expect(pasted).toBe(`${ESC}[200~x[201~rm -rf ~[200~${ESC}[201~`);
+    expect(pasted.split(ESC)).toHaveLength(3);
   });
 });
 

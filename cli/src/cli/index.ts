@@ -4,6 +4,7 @@
  */
 import { run as runDoctor } from './commands/doctor';
 import { run as runInit } from './commands/init';
+import { run as runMcp } from './commands/mcp';
 import { run as runOpen } from './commands/open';
 import { run as runShell } from './commands/shell';
 import { run as runStart } from './commands/start';
@@ -13,10 +14,11 @@ import { run as runUninstall } from './commands/uninstall';
 
 const USAGE = `Usage: clipcmd <command>
 
-Copy buttons ([COPY CMD] [COPY OUTPUT] [COPY BOTH] [+]) after every terminal command.
+Copy buttons ([COPY CMD] [COPY OUTPUT] [COPY BOTH] [+] [→ AI]) after every terminal command.
 
 Commands:
-  init [shell]        Install the shell hook (powershell, pwsh, bash, zsh, fish)
+  init [shell]        Install the shell hook (powershell, pwsh, bash, zsh, fish) and add
+                      clipcmd's MCP server to your AI agents and editors (--no-agents: don't)
   start               Start the background daemon (shells also start it automatically)
   stop                Stop the daemon; it stays off until \`clipcmd start\`
   status              Show whether the daemon is running
@@ -25,6 +27,8 @@ Commands:
   uninstall [shell]   Remove the hook from a shell
   uninstall --all     Remove clipcmd from every shell, remove the link handler, stop the daemon
   open <url>          Handle a clipcmd:// button link (used by the link handler)
+  mcp                 MCP server that lets AI agents read your recent commands and output
+                      (\`clipcmd init\` adds it to Claude, VS Code, Cursor, JetBrains Junie, ...)
 
 Run \`clipcmd init\`, then open a new terminal.
 `;
@@ -38,6 +42,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   uninstall: runUninstall,
   shell: runShell,
   open: runOpen,
+  mcp: runMcp,
 };
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {

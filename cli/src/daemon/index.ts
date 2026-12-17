@@ -7,16 +7,16 @@ import * as path from 'node:path';
 import { ConfigManager } from '../config/config';
 import { getConfigDir, getLogFile } from '../config/paths';
 import { acquireDaemonLock, releaseDaemonLock } from '../config/daemonLock';
-import { isProcessAlive, readPortFile, removePortFileIfOwned } from '../config/portFile';
+import { isProcessAlive, readPortFile, removePortFileIfOwned, writeHistoryKey } from '../config/portFile';
 import { checkHealth } from '../shared/daemonClient';
-import { getHandlerScriptPath, isProtocolHandlerInstalled } from '../installer/protocolHandler';
+import { getHandlerScriptPath, isProtocolHandlerInstalled, refreshHandlerScript } from '../installer/protocolHandler';
 import { lazyButtonShortcuts } from '../shared/windowsShortcuts';
 import { createCopyFeedback } from '../shared/copyFeedback';
 import { RingBuffer } from './ringBuffer';
 import { MultiSelectQueue } from './multiSelectQueue';
 import { FileTailCapture } from './capture';
 import { ClipboardWriterImpl } from './clipboard';
-import { DaemonServer } from './server';
+import { CLAUDE_DESKTOP_TERM, DaemonServer } from './server';
 
 /** daemon.log is rotated to daemon.log.1 at startup once it exceeds this size. */
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -56,7 +56,7 @@ const CLICK_TIP_SESSIONS = 5;
  * miss, and so is the keyboard shortcut. (Not mentioned on macOS, where
  * terminals type a character for Option+Shift+C unless Option acts as Meta.)
  */
-function clickTip(copyKey: boolean): string | undefined {
+function clickTip(copyKey: boolean, term: string | undefined): string | undefined {
   const file = path.join(getConfigDir(), 'click-tips');
   let shown = 0;
   try {
@@ -70,6 +70,7 @@ function clickTip(copyKey: boolean): string | undefined {
   } catch {
     // unwritable config dir: the tip just shows again next time
   }
+  if (term === CLAUDE_DESKTOP_TERM) return 'clipcmd: click a button and choose OK to copy.';
   if (process.platform === 'darwin') return 'clipcmd: hold Cmd and click a button to copy.';
   return `clipcmd: hold Ctrl and click a button to copy${copyKey ? ', or press Alt+Shift+C for the last output' : ''}.`;
 }
@@ -103,8 +104,10 @@ async function main(): Promise<void> {
   log(
     `Loaded config: port=${config.port}, ringBufferSize=${config.ringBufferSize}, ` +
       `maxOutputBytes=${config.maxOutputBytes}, links=${config.links}, copyFeedback=${config.copyFeedback}, ` +
-      `exitMarker=${config.exitMarker}`
+      `exitMarker=${config.exitMarker}, agentButton=${config.agentButton}, hideSecrets=${config.hideSecrets}`
   );
+  // A handler script from an older clipcmd would drop [→ AI] clicks
+  if (refreshHandlerScript()) log('Updated the clipcmd:// handler script');
 
   // Initialize components
   const ringBuffer = new RingBuffer(config.ringBufferSize);
@@ -130,8 +133,13 @@ async function main(): Promise<void> {
     linkScheme: () =>
       config.links === 'auto' ? (isProtocolHandlerInstalled() ? 'clipcmd' : 'http') : config.links,
     buttonLinks: lazyButtonShortcuts(getHandlerScriptPath(), log),
-    clickTip: () => clickTip(config.copyKey),
+    clickTip: (term) => clickTip(config.copyKey, term),
     exitMarker: config.exitMarker,
+    agentButton: config.agentButton,
+    hideSecrets: config.hideSecrets,
+    agents: config.agents,
+    // A new key each start: only this user's `clipcmd mcp` can read the history
+    historyKey: writeHistoryKey(),
     onCopied:
       config.copyFeedback && process.env.CLIPCMD_COPY_FEEDBACK !== '0' ? createCopyFeedback(log) : undefined,
   });

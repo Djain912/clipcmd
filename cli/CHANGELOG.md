@@ -2,6 +2,13 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.1.0 — 2026-12-17
+
+- **`[→ AI]` sends a command and its output to your AI agent.** It is typed into the prompt of a terminal agent (Claude Code, Codex, Gemini CLI, Copilot CLI, Aider, ...) running in another tab, preferring one in the same folder, as a paste that you send. Agents running in `clipcmd shell` or in VS Code (with the extension) can receive it. Without an agent, VS Code's chat gets it, and anywhere else the clipboard, formatted for a chat (`I ran this in ~/app and it failed with exit code 1: ...`). Secrets (API keys, tokens, `Authorization:` headers, passwords in URLs, private keys, `API_KEY=...`) are replaced with `[REDACTED]`. Settings: `"agentButton"`, `"hideSecrets"` and `"agents"` (more agent commands). Daemon route: `GET /send?id=…` or `?sid=…`.
+- **`clipcmd mcp`: AI agents can read your terminal.** An MCP server with three tools: `list_recent_commands`, `get_command_output` and `get_last_failure`, with secrets hidden. `clipcmd init` adds it to the agents and editors installed for your account: Claude Code, Claude Desktop, VS Code, Cursor, Windsurf, JetBrains Junie, GitHub Copilot for JetBrains, Gemini CLI and Codex (and prints the steps for JetBrains AI Assistant). It edits their config in place, keeping comments and other servers, with a backup. `--no-agents` skips it, `clipcmd uninstall --all` removes it, `clipcmd doctor` reports it. Daemon route: `GET /history`, which needs the key in `~/.config/clipcmd/history-key`.
+- **Closed terminals are forgotten.** `clipcmd shell` cleans up right away when its terminal tab or window is closed (SIGHUP; on Windows the console's close event), so the daemon no longer takes that session for a live one: `[→ AI]` skips an agent in a closed tab instead of sending the text there, and agents no longer see its command as still running. `exit` and `logout` are not listed as running commands either.
+- **Claude desktop app**: the buttons work in its terminal. They were `file:///` shortcut links on Windows, which it opens in its file pane ("This file is outside this session's folders"). Now they are web links to the daemon, the only kind it opens: click, then OK.
+
 ## 0.0.6 — 2026-12-14
 
 - Windows: Alt shortcuts work in PowerShell inside `clipcmd shell` when the terminal does not speak win32-input-mode (Windows Terminal does). Before, the console split Alt+key into Escape and the key, so Alt+Shift+C cleared the line and typed a C, and Alt+. typed a dot.

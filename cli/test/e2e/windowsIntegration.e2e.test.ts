@@ -19,6 +19,7 @@ import {
   getHandlerScriptPath,
   getRegisteredCommand,
   handlerScript,
+  refreshHandlerScript,
   registerProtocolHandler,
   unregisterProtocolHandler,
 } from '../../src/installer/protocolHandler';
@@ -116,12 +117,13 @@ describe.skipIf(!onWindows)('Windows integration (end to end)', () => {
         );
       });
 
-    it('forwards copy/select actions to the daemon, including the form Windows normalizes to', async () => {
+    it('forwards the button actions to the daemon, including the form Windows normalizes to', async () => {
       for (const url of [
         'clipcmd://copy?id=a1&type=cmd',
         'clipcmd://copy/?id=a2&type=both',
         'clipcmd:select?id=a3',
         'clipcmd://copy-selected',
+        'clipcmd://send?id=a4',
       ]) {
         expect((await runHandler(url)).status).toBe(0);
       }
@@ -131,6 +133,7 @@ describe.skipIf(!onWindows)('Windows integration (end to end)', () => {
         `GET /copy?id=a2&type=both host=127.0.0.1:${port} origin=-`,
         `GET /select?id=a3 host=127.0.0.1:${port} origin=-`,
         `GET /copy-selected host=127.0.0.1:${port} origin=-`,
+        `GET /send?id=a4 host=127.0.0.1:${port} origin=-`,
       ]);
     });
 
@@ -143,6 +146,17 @@ describe.skipIf(!onWindows)('Windows integration (end to end)', () => {
       expect(hits).toEqual([]);
       fs.rmSync(path.join(process.env.CLIPCMD_CONFIG_DIR!, 'port'));
       expect((await runHandler('clipcmd://copy?id=a&type=cmd')).status).toBe(0); // no daemon: silent
+    });
+
+    it('is brought up to date by the daemon when an older clipcmd wrote it', () => {
+      expect(refreshHandlerScript()).toBe(false); // already current
+      const old = handlerScript(path.join(process.env.CLIPCMD_CONFIG_DIR!, 'port')).replace(' && action != "send"', '');
+      fs.writeFileSync(getHandlerScriptPath(), old);
+      expect(refreshHandlerScript()).toBe(true);
+      expect(fs.readFileSync(getHandlerScriptPath(), 'utf8')).toContain('action != "send"');
+      fs.rmSync(getHandlerScriptPath());
+      expect(refreshHandlerScript()).toBe(false); // never registers anything
+      expect(fs.existsSync(getHandlerScriptPath())).toBe(false);
     });
   });
 
@@ -201,13 +215,16 @@ describe.skipIf(!onWindows)('Windows integration (end to end)', () => {
       );
       const id = d.ringBuffer.getAll()[0].id;
       const links = [...body.matchAll(/\x1b\]8;;([^\x07]+)\x07/g)].map((m) => m[1]).filter((l) => l !== '');
-      expect(links).toEqual(['cmd', 'output', 'both', 'select'].map((b) => fileUrl(path.join(getButtonShortcutDir(), `${id}-${b}.lnk`))));
+      expect(links).toEqual(['cmd', 'output', 'both', 'select', 'send'].map((b) => fileUrl(path.join(getButtonShortcutDir(), `${id}-${b}.lnk`))));
 
       // What a Ctrl+click in Windows Terminal does with a file:// link
       openUrl(links[2]);
       await waitFor(() => d.clipboard.last === '$ git log\ncommit 1a2b3c', 15000);
       openUrl(links[0]);
       await waitFor(() => d.clipboard.last === 'git log', 15000);
+      // [→ AI] with no agent running: copied, formatted for a chat
+      openUrl(links[4]);
+      await waitFor(() => (d.clipboard.last ?? '').includes('```\n$ git log\ncommit 1a2b3c\n```'), 15000);
     } finally {
       await d.stop();
     }

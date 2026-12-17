@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { getPortFile } from './paths';
+import { randomBytes } from 'node:crypto';
+import { getHistoryKeyFile, getPortFile } from './paths';
 
 /**
  * The Port_File records where the running daemon listens, as `{port}:{pid}`.
@@ -60,6 +61,24 @@ export function removePortFileIfOwned(pid: number, file: string = getPortFile())
     fs.unlinkSync(file);
   } catch {
     // Already gone
+  }
+}
+
+/** Creates a new `/history` key, readable only by this user (the file is private on Windows by its folder). */
+export function writeHistoryKey(file: string = getHistoryKeyFile()): string {
+  const key = randomBytes(24).toString('hex');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.rmSync(file, { force: true }); // a new file gets mode 0600
+  fs.writeFileSync(file, key, { encoding: 'utf8', mode: 0o600 });
+  return key;
+}
+
+export function readHistoryKey(file: string = getHistoryKeyFile()): string | undefined {
+  try {
+    const key = fs.readFileSync(file, 'utf8').trim();
+    return /^[0-9a-f]{16,128}$/.test(key) ? key : undefined;
+  } catch {
+    return undefined;
   }
 }
 

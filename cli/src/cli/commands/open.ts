@@ -1,7 +1,7 @@
 /**
  * `clipcmd open <url>` command
  * What the Linux and macOS link handlers run when a copy button is clicked:
- * forwards clipcmd://copy?id=..&type=.. (or select / copy-selected) to the
+ * forwards clipcmd://copy?id=..&type=.. (or select / copy-selected / send) to the
  * daemon. Silent by design; the exit code says whether it worked.
  */
 import { readPortFile } from '../../config/portFile';

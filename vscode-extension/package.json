@@ -1,7 +1,7 @@
 {
   "name": "clipcmd",
   "displayName": "clipcmd — Copy Command Output",
-  "description": "One-click [COPY OUTPUT] and [COPY BOTH] buttons for every command in VS Code's terminal, with the clipcmd CLI.",
+  "description": "One-click [COPY OUTPUT], [COPY BOTH] and [→ AI] buttons for every command in VS Code's terminal, with the clipcmd CLI.",
   "version": "0.0.4",
   "publisher": "djain912",
   "author": "Djain912",
@@ -29,7 +29,12 @@
     "shell integration",
     "powershell",
     "bash",
-    "zsh"
+    "zsh",
+    "ai",
+    "agent",
+    "copilot",
+    "claude",
+    "mcp"
   ],
   "engines": {
     "vscode": "^1.93.0"
@@ -61,6 +66,11 @@
       {
         "command": "clipcmd.copyLastCommandAndOutput",
         "title": "Copy Last Command and Output",
+        "category": "clipcmd"
+      },
+      {
+        "command": "clipcmd.sendLastToAI",
+        "title": "Send Last Command and Output to AI",
         "category": "clipcmd"
       }
     ],

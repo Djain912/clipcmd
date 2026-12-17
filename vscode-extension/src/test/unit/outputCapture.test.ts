@@ -42,6 +42,12 @@ suite('cleanTerminalOutput', () => {
     assert.equal(cleanTerminalOutput('out\r\nok exit 1 [COPY CMD] [+]\r\n'), 'out\nok exit 1 [COPY CMD] [+]');
   });
 
+  test('drops a button line with the [\u2192 AI] button', () => {
+    const ai = `${ESC}]8;;clipcmd://send?id=1${BEL}[\u2192 AI]${ESC}]8;;${BEL}`;
+    assert.equal(cleanTerminalOutput(`out\r\n${ESC}[32m\u2713${ESC}[39m ${BUTTONS.trimEnd()} ${ai}\r\n`), 'out');
+    assert.equal(cleanTerminalOutput('out\r\n\u2713 [COPY CMD] [COPY OUTPUT] [COPY BOTH] [+] [? AI]\r\n'), 'out');
+  });
+
   test('carriage returns overwrite the line: progress bars keep their final state', () => {
     assert.equal(cleanTerminalOutput('progress 10%\rprogress 55%\rprogress 100%\r\ndone\r\n'), 'progress 100%\ndone');
     assert.equal(cleanTerminalOutput('abcdef\rXY\n'), 'XYcdef');
@@ -145,7 +151,7 @@ suite('talking to the daemon', () => {
     announceToDaemon();
     await waitForRequests(1);
     // marker=1: this version recognizes button lines with the exit marker
-    assert.deepEqual(requests, [{ method: 'GET', url: '/client?kind=vscode&marker=1', body: '' }]);
+    assert.deepEqual(requests, [{ method: 'GET', url: '/client?kind=vscode&marker=1&agent=1', body: '' }]);
   });
 
   test('POSTs captured output with the command and session', async () => {

@@ -49,6 +49,9 @@ Every developer has copied a command and its output into an issue, a chat or a d
 - **`[COPY OUTPUT]`** — what it printed, as clean plain text (no colors, progress bars at their final state, wrapped lines joined)
 - **`[COPY BOTH]`** — `$ command` and its output, ready to paste
 - **`[+]`** — collect several commands and their output into one clipboard entry
+- **`[→ AI]`** — send the command and its output to your AI agent: typed into Claude Code, Codex, Gemini CLI, ... running in another tab, or into VS Code's chat, ready to send (secrets hidden)
+
+And your AI agents can read your terminal themselves: `clipcmd init` adds clipcmd's MCP server to Claude Code, Claude Desktop, VS Code, Cursor, Windsurf, JetBrains IDEs, Codex and Gemini CLI, so you can just ask *"why did my build fail?"*.
 
 The line starts with a green **✓** or a red **✗ exit 1**, so you can see at a glance which command failed, and **Alt+Shift+C** copies the last output without touching the mouse.
 

@@ -9,6 +9,10 @@
  * joined. The shell hooks mark where each command's output starts and ends
  * with an invisible escape sequence (OSC 9999;clipcmd;start|end;<seq>), and
  * the text in between is sent to the daemon.
+ *
+ * It also delivers the [→ AI] button's text: when an AI agent runs in this
+ * session (claude, codex, ...), the daemon leaves the text in the session's
+ * inbox and the wrapper pastes it into the agent's input box.
  */
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -17,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { Terminal } from '@xterm/headless';
 import type { IMarker } from '@xterm/headless';
 import { getSessionsDir } from '../../config/paths';
+import { AgentMessage, inboxFile, take } from '../../shared/agentInbox';
 import { loadNodePty } from '../../shared/nodePty';
 import { ensureDaemon, isStoppedByUser } from './start';
 import { readPortFile } from '../../config/portFile';
@@ -42,6 +47,7 @@ export interface PtyProcess {
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): unknown;
   write(data: string): void;
   resize(cols: number, rows: number): void;
+  kill?(signal?: string): void;
 }
 
 export interface PtyModule {
@@ -65,6 +71,15 @@ export interface ShellDeps {
   sendOutput: (sessionId: string, seq: number, text: string) => void;
   /** Starts the daemon if needed, so no `clipcmd start` is required after a reboot. */
   ensureDaemon: () => Promise<unknown>;
+  /** Takes text the daemon left for this session (the [→ AI] button). */
+  takeMessage: (sessionId: string) => AgentMessage | undefined;
+  /** How often to look for that text. */
+  inboxPollMs: number;
+  /**
+   * Calls the listener when the terminal is closed under the session (SIGHUP;
+   * on Windows the console's close event); returns a function that stops it.
+   */
+  onHangup: (listener: () => void) => () => void;
 }
 
 const defaultDeps = (): ShellDeps => ({
@@ -77,7 +92,53 @@ const defaultDeps = (): ShellDeps => ({
   ancestors: getWindowsAncestorNames,
   sendOutput: postOutput,
   ensureDaemon: async () => (isStoppedByUser() ? undefined : ensureDaemon(3000)),
+  takeMessage: (sessionId) => take(getSessionsDir(), sessionId),
+  inboxPollMs: 250,
+  onHangup: (listener) => {
+    const handler = () => {
+      listener();
+      // The terminal is gone: end even if the shell lingers
+      setTimeout(() => process.exit(129), 1000).unref();
+    };
+    process.on('SIGHUP', handler);
+    return () => process.off('SIGHUP', handler);
+  },
 });
+
+/**
+ * Follows the wrapped program's bracketed paste mode (DECSET 2004). Agents
+ * (Claude Code, Codex, Gemini CLI, aider, ...) turn it on so a paste lands
+ * in their input box as text, newlines included, instead of being submitted.
+ */
+export class PasteModeTracker {
+  enabled = false;
+  /** The end of the last chunk, in case a sequence is split across chunks. */
+  private tail = '';
+
+  update(data: string): void {
+    const text = this.tail + data;
+    const re = /\x1b\[\?([\d;]+)([hl])/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (m[1].split(';').includes('2004')) this.enabled = m[2] === 'h';
+    }
+    const lastEsc = text.lastIndexOf('\x1b');
+    this.tail = lastEsc !== -1 && text.length - lastEsc < 24 && !/[hl]/.test(text.slice(lastEsc + 2)) ? text.slice(lastEsc) : '';
+  }
+}
+
+/**
+ * Text as a terminal pastes it: inside the bracketed-paste markers, with
+ * newlines as Enter (\r). Escape and other control characters are removed,
+ * so the text cannot end the paste early and type keys of its own.
+ */
+export function asPaste(text: string): string {
+  const clean = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+    .replace(/\n/g, '\r');
+  return `\x1b[200~${clean}\x1b[201~`;
+}
 
 /**
  * Picks the shell to launch: an explicit argument, then SHELL, then (Windows)
@@ -411,10 +472,21 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
   const mirror = new Terminal({ cols, rows, scrollback: 10000, allowProposedApi: true });
   const capture = new OutputCapture(mirror, (seq, text) => deps.sendOutput(sessionId, seq, text));
 
+  const pasteMode = new PasteModeTracker();
   pty.onData((data: string) => {
     deps.stdout.write(data.replace(MARKER_RE, ''));
     capture.write(data);
+    pasteMode.update(data);
   });
+
+  // The [→ AI] button: paste into the agent running here. Without bracketed
+  // paste the program would run each line, so the text then stays on the
+  // clipboard only (the daemon put it there too).
+  const inbox = setInterval(() => {
+    const message = deps.takeMessage(sessionId);
+    if (message?.mode === 'paste' && pasteMode.enabled) pty.write(asPaste(message.text));
+  }, deps.inboxPollMs);
+  inbox.unref?.();
 
   // Put stdin in raw mode so all keystrokes pass through unmodified
   deps.stdin.setRawMode(true);
@@ -435,8 +507,27 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
   };
   deps.stdout.on('resize', onResize);
 
+  // Closing the terminal (its window, or the tab's X) ends this process before
+  // the shell exits, so the session files go right away. A session file left
+  // behind would make the daemon take this session for a live one, and send
+  // [→ AI] text to an agent that is gone.
+  const removeSessionFiles = () => {
+    fs.rmSync(sessionFile, { force: true });
+    fs.rmSync(inboxFile(sessionsDir, sessionId), { force: true });
+  };
+  const stopHangup = deps.onHangup(() => {
+    removeSessionFiles();
+    try {
+      pty.kill?.();
+    } catch {
+      // already gone
+    }
+  });
+
   return new Promise<number>((resolve) => {
     pty.onExit(({ exitCode }) => {
+      stopHangup();
+      clearInterval(inbox);
       deps.stdout.off('resize', onResize);
       deps.stdin.off('data', onInput);
       try {
@@ -447,7 +538,7 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
       deps.stdin.pause();
       capture.dispose();
       mirror.dispose();
-      fs.rmSync(sessionFile, { force: true });
+      removeSessionFiles();
       resolve(exitCode);
     });
   });

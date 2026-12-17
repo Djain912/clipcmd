@@ -24,7 +24,7 @@ async function main(): Promise<void> {
       extensionDevelopmentPath,
       extensionTestsPath,
       launchArgs: ['--disable-extensions'],
-      extensionTestsEnv: { CLIPCMD_CONFIG_DIR: configDir },
+      extensionTestsEnv: { CLIPCMD_CONFIG_DIR: configDir, CLIPCMD_IT_GREP: process.env.CLIPCMD_IT_GREP ?? '' },
     });
   } finally {
     fs.rmSync(configDir, { recursive: true, force: true });

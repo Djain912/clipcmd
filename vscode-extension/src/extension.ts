@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { runCli } from './cli';
-import { DaemonState, DaemonStatus, getDaemonStatus } from './daemonClient';
+import { DaemonState, DaemonStatus, daemonGet, getDaemonStatus } from './daemonClient';
+import { InboxWatcher, chatTarget, getSessionsDir, take } from './agentInbox';
 import { LastKind, TerminalHistory, copyLast } from './lastOutput';
 import { announceToDaemon, captureTerminalOutput } from './outputCapture';
 
@@ -19,6 +20,10 @@ const DONT_SHOW = "Don't Show Again";
 /** Bound to Shift+Alt+C in the terminal (package.json). */
 export const COPY_LAST_OUTPUT = 'clipcmd.copyLastOutput';
 export const COPY_LAST_BOTH = 'clipcmd.copyLastCommandAndOutput';
+export const SEND_LAST_TO_AI = 'clipcmd.sendLastToAI';
+
+/** How often this window looks for [→ AI] text for its terminals (a file check per terminal). */
+const INBOX_POLL_MS = 300;
 
 /** globalState key: the user asked not to be told about a missing or unset-up CLI. */
 const CLI_NOTICE_DISMISSED = 'clipcmd.cliNoticeDismissed';
@@ -55,12 +60,24 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('clipcmd.checkDaemon', checkDaemon),
     vscode.commands.registerCommand('clipcmd.startDaemon', startDaemon),
     vscode.commands.registerCommand(COPY_LAST_OUTPUT, copy('output')),
-    vscode.commands.registerCommand(COPY_LAST_BOTH, copy('both'))
+    vscode.commands.registerCommand(COPY_LAST_BOTH, copy('both')),
+    vscode.commands.registerCommand(SEND_LAST_TO_AI, sendLastToAI)
   );
   context.subscriptions.push(captureTerminalOutput({ window: vscode.window, history }));
   announceToDaemon();
   const timer = setInterval(announceToDaemon, ANNOUNCE_INTERVAL_MS);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
+
+  // The [→ AI] button: text for the agent in one of this window's terminals, or for the chat
+  const inbox = new InboxWatcher<vscode.Terminal>({
+    terminals: () => vscode.window.terminals,
+    processId: (terminal) => terminal.processId,
+    take: (sid) => take(getSessionsDir(), sid),
+    paste: pasteIntoTerminal,
+    chat: openInChat,
+  });
+  const inboxTimer = setInterval(() => void inbox.check(), INBOX_POLL_MS);
+  context.subscriptions.push({ dispose: () => clearInterval(inboxTimer) });
 
   void allowClipcmdLinks();
   void handleCopyKeyInTerminal();
@@ -150,6 +167,66 @@ export async function handleCopyKeyInTerminal(): Promise<void> {
   } catch {
     // Settings not writable (e.g. policy); the command still works from the Command Palette.
   }
+}
+
+/**
+ * Types the text into the agent running in the terminal (Claude Code, Codex,
+ * ...) as a paste: the terminal wraps it in bracketed paste when the agent
+ * asked for that, so each line does not send. Nothing is submitted.
+ */
+async function pasteIntoTerminal(terminal: vscode.Terminal, text: string): Promise<void> {
+  await vscode.env.clipboard.writeText(text);
+  terminal.show(false);
+  // The paste goes to the active terminal
+  for (let i = 0; i < 20 && vscode.window.activeTerminal !== terminal; i++) await new Promise((r) => setTimeout(r, 50));
+  await vscode.commands.executeCommand('workbench.action.terminal.paste');
+  vscode.window.setStatusBarMessage(`$(check) clipcmd: pasted into ${terminal.name}; press Enter to send it`, 6000);
+}
+
+/**
+ * Puts the text into the editor's chat: VS Code's chat (Copilot) takes it
+ * typed in but not sent; Cursor's and Windsurf's chats are opened for a paste.
+ */
+async function openInChat(text: string): Promise<void> {
+  await vscode.env.clipboard.writeText(text);
+  const target = chatTarget(vscode.env.appName, await vscode.commands.getCommands(true));
+  if (target.kind === 'vscode-chat') {
+    try {
+      await vscode.commands.executeCommand('workbench.action.chat.open', { query: text, isPartialQuery: true });
+      vscode.window.setStatusBarMessage('$(check) clipcmd: added to the chat; press Enter to send it', 6000);
+      return;
+    } catch {
+      // fall through to the clipboard
+    }
+  } else if (target.kind === 'open-and-paste') {
+    try {
+      await vscode.commands.executeCommand(target.command);
+    } catch {
+      // the clipboard still has it
+    }
+  }
+  void vscode.window.showInformationMessage('clipcmd: the command and its output are on the clipboard; paste them into your AI chat.');
+}
+
+/** "Send Last Command to AI": the [→ AI] button of the active terminal's newest command. */
+export async function sendLastToAI(): Promise<string> {
+  const pid = await vscode.window.activeTerminal?.processId;
+  if (pid === undefined) {
+    vscode.window.setStatusBarMessage('$(info) clipcmd: no terminal is open', 4000);
+    return 'no terminal';
+  }
+  const result = await daemonGet(`/send?sid=${pid}`, 5000);
+  if (!result) {
+    void checkDaemon();
+    return 'daemon not running';
+  }
+  if (result.status >= 400) {
+    vscode.window.setStatusBarMessage(`$(info) clipcmd: ${result.body}`, 5000);
+  } else if (!/^Sent to /.test(result.body)) {
+    // Copied only: say where it is
+    vscode.window.setStatusBarMessage(`$(check) clipcmd: ${result.body}`, 5000);
+  }
+  return result.body;
 }
 
 function cliPath(): string {

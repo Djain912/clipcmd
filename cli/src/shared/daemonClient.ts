@@ -12,17 +12,24 @@ const MAX_BODY_BYTES = 64 * 1024;
  * GET http://127.0.0.1:{port}{path}. Rejects on connection errors and when
  * the whole exchange takes longer than timeoutMs. Uses a fresh socket
  * (no keep-alive agent) so a pending idle socket never delays CLI exit.
+ * Keeps at most maxBytes of the body.
  */
-export function httpGet(port: number, pathWithQuery: string, timeoutMs = 2000): Promise<HttpResult> {
+export function httpGet(
+  port: number,
+  pathWithQuery: string,
+  timeoutMs = 2000,
+  maxBytes = MAX_BODY_BYTES,
+  headers: Record<string, string> = {}
+): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
     const req = http.get(
-      { host: '127.0.0.1', port, path: pathWithQuery, agent: false },
+      { host: '127.0.0.1', port, path: pathWithQuery, agent: false, headers },
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+          if (size <= maxBytes) chunks.push(chunk);
         });
         res.on('end', () => {
           clearTimeout(timer);

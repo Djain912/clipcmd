@@ -1,0 +1,199 @@
+import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMcpServer, History, NotRunningError } from '../commands/mcp';
+import { writeHistoryKey, writePortFile } from '../../config/portFile';
+import { BIN, makeTempDir, qs, removeDir, request, startTestDaemon, TestDaemon } from '../../../test/helpers';
+
+const NOW = 10_000_000;
+
+function fakeHistory(history: History) {
+  const queries: string[] = [];
+  const source = async (query: string): Promise<History> => {
+    queries.push(query);
+    const q = new URLSearchParams(query);
+    let commands = history.commands;
+    if (q.get('id')) commands = commands.filter((c) => c.id === q.get('id'));
+    if (q.get('failed') === '1') commands = commands.filter((c) => c.exitCode !== null && c.exitCode !== 0);
+    return { commands: commands.slice(0, Number(q.get('limit') ?? 20)), running: history.running };
+  };
+  return { source, queries };
+}
+
+const HISTORY: History = {
+  commands: [
+    { id: 'c3', command: 'cd src', pwd: '/p', exitCode: 0, finishedAt: NOW - 5000, terminal: null, outputChars: 0, output: '' },
+    {
+      id: 'c2',
+      command: 'npm test',
+      pwd: '/p/app',
+      exitCode: 1,
+      finishedAt: NOW - 120_000,
+      terminal: 'wt',
+      outputChars: 41,
+      output: 'FAIL x.test.ts\nGITHUB_TOKEN=abcdef123456\n',
+    },
+    { id: 'c1', command: 'make', pwd: '/q', exitCode: 2, finishedAt: NOW - 7_200_000, terminal: null, outputChars: 5, output: 'error' },
+  ],
+  running: [{ command: 'claude', pwd: '/p', startedAt: NOW - 60_000, agent: 'claude' }],
+};
+
+const call = (handle: ReturnType<typeof createMcpServer>, name: string, args: object = {}) =>
+  handle({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }).then(
+    (r) => (r as { result: { content: Array<{ text: string }>; isError?: boolean } }).result
+  );
+
+describe('clipcmd mcp (protocol)', () => {
+  const { source } = fakeHistory(HISTORY);
+  const handle = createMcpServer({ history: source, version: '9.9.9', now: () => NOW, hideSecrets: () => true });
+
+  it('initializes, agreeing on a protocol version it speaks', async () => {
+    const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
+    expect(init).toMatchObject({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'clipcmd', version: '9.9.9' } },
+    });
+    const future = await handle({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2099-01-01' } });
+    expect((future as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2025-06-18');
+    expect(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined();
+    expect(await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
+  });
+
+  it('lists three read-only tools', async () => {
+    const list = (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
+      result: { tools: Array<{ name: string; inputSchema: object; annotations: { readOnlyHint: boolean } }> };
+    };
+    expect(list.result.tools.map((t) => t.name)).toEqual(['list_recent_commands', 'get_command_output', 'get_last_failure']);
+    expect(list.result.tools.every((t) => t.annotations.readOnlyHint && 'type' in t.inputSchema)).toBe(true);
+  });
+
+  it('answers errors the JSON-RPC way', async () => {
+    expect(await handle({ jsonrpc: '2.0', id: 1, method: 'resources/list' })).toMatchObject({ id: 1, error: { code: -32601 } });
+    expect(await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'rm' } })).toMatchObject({
+      error: { code: -32602 },
+    });
+    expect(await handle('nonsense')).toMatchObject({ id: null, error: { code: -32600 } });
+  });
+
+  it('list_recent_commands shows the history newest first, and the running agents', async () => {
+    const { content } = await call(handle, 'list_recent_commands');
+    expect(content[0].text).toBe(
+      'Recent commands, newest first (id | result | finished | folder | output):\n' +
+        '- c3 | ok | 5s ago | /p | no output\n  $ cd src\n' +
+        '- c2 | exit 1 | 2 min ago | /p/app | 41 chars of output\n  $ npm test\n' +
+        '- c1 | exit 2 | 2 h ago | /q | 5 chars of output\n  $ make\n\n' +
+        'Still running:\n- claude (AI agent) since 1 min ago | /p\n  $ claude'
+    );
+    const failedInP = (await call(handle, 'list_recent_commands', { failed_only: true, folder: '/p', limit: 5 })).content[0].text;
+    expect(failedInP).toContain('$ npm test');
+    expect(failedInP).not.toContain('$ make');
+    expect(failedInP).not.toContain('$ cd src');
+  });
+
+  it('list_recent_commands hides secrets in command lines too', async () => {
+    const secretCommands = fakeHistory({
+      commands: [{ ...HISTORY.commands[2], command: 'export API_KEY=sk-ant-abcdefghijklmnopqrstuvwxyz123456' }],
+      running: [{ command: 'curl -H "Authorization: Bearer abcdef123456789" x', pwd: '/q', startedAt: NOW, agent: undefined }],
+    }).source;
+    const listed = async (hide: boolean) =>
+      (await call(createMcpServer({ history: secretCommands, version: '1', now: () => NOW, hideSecrets: () => hide }), 'list_recent_commands'))
+        .content[0].text;
+    expect(await listed(true)).toContain('$ export API_KEY=[REDACTED]');
+    expect(await listed(true)).toContain('Authorization: Bearer [REDACTED]');
+    expect(await listed(true)).not.toMatch(/sk-ant-|abcdef123/);
+    expect(await listed(false)).toContain('sk-ant-abcdefghijklmnopqrstuvwxyz123456');
+  });
+
+  it('get_last_failure returns the newest failure with its output, secrets hidden', async () => {
+    const { content, isError } = await call(handle, 'get_last_failure');
+    expect(isError).toBeUndefined();
+    expect(content[0].text).toBe(
+      'The user ran this in /p/app and it failed with exit code 1:\n\n```\n$ npm test\nFAIL x.test.ts\nGITHUB_TOKEN=[REDACTED]\n```\n' +
+        '\nFinished 2 min ago (command id c2). clipcmd hid 1 secret as [REDACTED].'
+    );
+    expect((await call(handle, 'get_last_failure', { folder: '/q' })).content[0].text).toContain('$ make\nerror');
+    expect((await call(handle, 'get_last_failure', { folder: '/none' })).content[0].text).toBe(
+      "No failed commands in clipcmd's history for /none."
+    );
+  });
+
+  it('get_command_output returns a command by id, or the newest with output', async () => {
+    expect((await call(handle, 'get_command_output', { id: 'c1' })).content[0].text).toContain('$ make\nerror');
+    expect((await call(handle, 'get_command_output')).content[0].text).toContain('$ npm test'); // cd src printed nothing
+    expect(await call(handle, 'get_command_output', { id: 'gone' })).toMatchObject({ isError: true });
+    expect(await call(handle, 'get_command_output', { id: '../x' })).toMatchObject({ isError: true });
+  });
+
+  it('explains when nothing was captured, and when clipcmd is not running', async () => {
+    const quiet = createMcpServer({
+      history: fakeHistory({ commands: [HISTORY.commands[0]], running: [] }).source,
+      version: '1',
+      now: () => NOW,
+    });
+    expect((await call(quiet, 'get_command_output')).content[0].text).toContain('clipcmd shell');
+    const off = createMcpServer({
+      history: async () => {
+        throw new NotRunningError();
+      },
+      version: '1',
+    });
+    const result = await call(off, 'get_last_failure');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('clipcmd start');
+  });
+});
+
+describe('clipcmd mcp (over stdio, with a daemon)', () => {
+  let dir: string;
+  let d: TestDaemon;
+
+  let configDir: string;
+  beforeEach(async () => {
+    dir = makeTempDir();
+    configDir = path.join(dir, 'cfg');
+    fs.mkdirSync(configDir);
+    // Like the real daemon: /history needs the key from the config dir
+    const historyKey = writeHistoryKey(path.join(configDir, 'history-key'));
+    d = await startTestDaemon({ configDir: dir, historyKey });
+  });
+  afterEach(async () => {
+    await d.stop();
+    removeDir(dir);
+  });
+
+  it('serves the daemon’s history to an MCP client', async () => {
+    await request(d.port, `/start?${qs({ cmd: 'npm run build', pwd: '/proj', sid: 's' })}`);
+    await request(d.port, '/end?exitCode=1&sid=s');
+    expect((await request(d.port, '/history')).status).toBe(403);
+    const saved = process.env.CLIPCMD_CONFIG_DIR;
+    process.env.CLIPCMD_CONFIG_DIR = configDir;
+    try {
+      writePortFile(d.port, process.pid);
+    } finally {
+      process.env.CLIPCMD_CONFIG_DIR = saved;
+    }
+
+    const child = spawn(process.execPath, [BIN, 'mcp'], { env: { ...process.env, CLIPCMD_CONFIG_DIR: configDir } });
+    let out = '';
+    child.stdout.on('data', (c: Buffer) => (out += c.toString('utf8')));
+    const send = (m: object) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_last_failure', arguments: {} } });
+    child.stdin.write('{oops\n');
+    child.stdin.end();
+    const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+    expect(code).toBe(0);
+
+    // One JSON message per line; replies may come in any order
+    const messages = out.trim().split('\n').map((line) => JSON.parse(line));
+    const byId = (id: number | null) => messages.find((m) => m.id === id);
+    expect(messages).toHaveLength(3);
+    expect(byId(1)).toMatchObject({ result: { serverInfo: { name: 'clipcmd' } } });
+    expect(byId(2).result.content[0].text).toContain('The user ran this in /proj and it failed with exit code 1');
+    expect(byId(2).result.content[0].text).toContain('$ npm run build');
+    expect(byId(null)).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+  });
+});

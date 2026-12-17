@@ -32,15 +32,22 @@ export interface ButtonOptions {
   marker?: boolean;
   /** Color the marker: green ✓, red ✗ (default: unless NO_COLOR is set). */
   color?: boolean;
+  /** End the line with [→ AI], which hands the command and output to an agent (default false). */
+  agent?: boolean;
 }
+
+/** The button that sends a command and its output to an AI agent. */
+export const AGENT_BUTTON = '[→ AI]';
 
 /**
  * Matches a button line as displayed (escape sequences removed), with or
- * without the exit marker. The marker's symbol is matched loosely because a
- * console without the glyph shows a substitute (`?`, `√`) instead.
- * vscode-extension/src/outputCapture.ts has a copy of this pattern.
+ * without the exit marker and the [→ AI] button. Their symbols are matched
+ * loosely because a console without the glyph shows a substitute (`?`,
+ * `√`) instead. vscode-extension/src/outputCapture.ts has a copy of this
+ * pattern.
  */
-export const BUTTONS_LINE = /^(?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\]\s*$/;
+export const BUTTONS_LINE =
+  /^(?:\S(?: exit -?\d+)? )?\[COPY CMD\](?: \[COPY OUTPUT\] \[COPY BOTH\])? \[\+\](?: \[\S AI\])?\s*$/;
 
 /** `✓ ` after a success, `✗ exit 2 ` after a failure, '' when the exit code is unknown. */
 export function exitMarker(exitCode: number | null, color: boolean): string {
@@ -74,6 +81,7 @@ export function buildButtonsString(block: Block, port: number, options: ButtonOp
     buttons.push(buildOsc8Button('[COPY BOTH]', copy('both')));
   }
   buttons.push(buildOsc8Button('[+]', wrap('select', linkFor('select', `id=${id}`, port, scheme))));
+  if (options.agent) buttons.push(buildOsc8Button(AGENT_BUTTON, wrap('send', linkFor('send', `id=${id}`, port, scheme))));
 
   const marker = (options.marker ?? true) ? exitMarker(block.exitCode, options.color ?? !process.env.NO_COLOR) : '';
   return `${marker}${buttons.join(' ')}\n`;

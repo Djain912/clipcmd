@@ -29,6 +29,16 @@ export interface ClipCmdConfig {
    * last command (read by the hooks when a shell starts).
    */
   copyKey: boolean;
+  /**
+   * Add an [→ AI] button that hands the command and its output to an AI
+   * agent: a terminal agent running in a `clipcmd shell` or VS Code terminal,
+   * else VS Code's chat, else the clipboard.
+   */
+  agentButton: boolean;
+  /** Hide secrets (tokens, passwords, keys) in what goes to AI agents. */
+  hideSecrets: boolean;
+  /** More commands that start a terminal agent, besides claude, codex, gemini, ... */
+  agents: string[];
 }
 
 export const DEFAULT_CONFIG: ClipCmdConfig = {
@@ -40,12 +50,16 @@ export const DEFAULT_CONFIG: ClipCmdConfig = {
   copyFeedback: true,
   exitMarker: true,
   copyKey: true,
+  agentButton: true,
+  hideSecrets: true,
+  agents: [],
 };
 
 type Rule =
   | { kind: 'int'; min: number; max: number }
   | { kind: 'enum'; values: readonly string[] }
-  | { kind: 'bool' };
+  | { kind: 'bool' }
+  | { kind: 'names' };
 
 const RULES: Record<keyof ClipCmdConfig, Rule> = {
   port: { kind: 'int', min: 1, max: 65535 },
@@ -56,6 +70,9 @@ const RULES: Record<keyof ClipCmdConfig, Rule> = {
   copyFeedback: { kind: 'bool' },
   exitMarker: { kind: 'bool' },
   copyKey: { kind: 'bool' },
+  agentButton: { kind: 'bool' },
+  hideSecrets: { kind: 'bool' },
+  agents: { kind: 'names' },
 };
 
 function isValid(rule: Rule, value: unknown): boolean {
@@ -66,6 +83,12 @@ function isValid(rule: Rule, value: unknown): boolean {
       return typeof value === 'string' && rule.values.includes(value);
     case 'bool':
       return typeof value === 'boolean';
+    case 'names':
+      return (
+        Array.isArray(value) &&
+        value.length <= 50 &&
+        value.every((name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name))
+      );
   }
 }
 
@@ -77,6 +100,8 @@ function describe(rule: Rule): string {
       return `one of ${rule.values.map((v) => JSON.stringify(v)).join(', ')}`;
     case 'bool':
       return 'true or false';
+    case 'names':
+      return 'a list of command names';
   }
 }
 

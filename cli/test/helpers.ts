@@ -66,6 +66,7 @@ export async function startTestDaemon(
   const server = new DaemonServer(ringBuffer, queue, capture, clipboard, 0, {
     writePortFile: false,
     log: (message) => logs.push(message),
+    sessionsDir: () => sessionsDir,
     ...serverOptions,
   });
   await server.start();

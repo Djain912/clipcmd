@@ -22,10 +22,11 @@ if [[ -z "${CLIPCMD_SESSION:-}" && -r "/proc/$$/winpid" ]]; then
   # Git Bash / Cygwin: use the Windows pid, which is what VS Code reports
   IFS= read -r _clipcmd_session < "/proc/$$/winpid" 2>/dev/null || _clipcmd_session=$$
 fi
-# The terminal decides which links the buttons need (Windows Terminal: shortcuts)
+# The terminal decides which links the buttons need (Windows Terminal: shortcuts,
+# Claude desktop app: web links, the only kind its terminal opens)
 _clipcmd_term=""
-if [[ "${TERM_PROGRAM:-}" == vscode ]]; then
-  _clipcmd_term=vscode
+if [[ "${TERM_PROGRAM:-}" == vscode || "${TERM_PROGRAM:-}" == claude-desktop ]]; then
+  _clipcmd_term=$TERM_PROGRAM
 elif [[ -n "${WT_SESSION:-}" ]]; then
   _clipcmd_term=wt
 fi

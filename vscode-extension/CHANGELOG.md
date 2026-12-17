@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`[→ AI]` in VS Code's terminal** (clipcmd CLI with `[→ AI]`): a command and its output go into the terminal agent running in another VS Code terminal (Claude Code, Codex, Gemini CLI, ...) as a paste, or into the chat (Copilot) when no agent runs, typed in for you to send. In Cursor and Windsurf, their chat opens with the text on the clipboard.
+- **clipcmd: Send Last Command and Output to AI** does the same for the active terminal's newest command.
+- Recognizes the button line with `[→ AI]`, so it is never copied as part of the output.
+
 ## 0.0.4 — 2026-12-13
 
 - **Shift+Alt+C copies the last output** of the active terminal (**clipcmd: Copy Last Output**); **clipcmd: Copy Last Command and Output** copies `$ command` and its output. The extension adds the command to `terminal.integrated.commandsToSkipShell` once, so the key reaches VS Code in every shell.

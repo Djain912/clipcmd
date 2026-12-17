@@ -1,7 +1,8 @@
 /**
  * Guard: the suite must never modify the user's real setup (the clipcmd://
  * registration, Windows Terminal's settings.json, the PowerShell profile,
- * ~/.config/clipcmd) or start daemons from the shell hooks. vitest.config.ts
+ * ~/.config/clipcmd, the MCP config of AI agents and editors) or start
+ * daemons from the shell hooks. vitest.config.ts
  * gives every test process a throwaway URL scheme, empty data directories and
  * scratch paths; if that isolation is removed, this fails first.
  */
@@ -13,6 +14,7 @@ import { getConfigDir } from '../../src/config/paths';
 import { getConfigPath } from '../../src/installer/installer';
 import { linuxDesktopFile, macAppPath, urlScheme } from '../../src/installer/protocolHandler';
 import { findWindowsTerminalSettings } from '../../src/installer/windowsTerminal';
+import { agentClients, defaultAgentEnv } from '../../src/installer/agentClients';
 import { BIN } from '../helpers';
 
 const tmp = path.resolve(os.tmpdir());
@@ -35,6 +37,15 @@ describe('test isolation from the real setup', () => {
     expect(inTmp(getConfigPath('powershell'))).toBe(true);
     expect(inTmp(getConfigPath('pwsh'))).toBe(true);
     expect(inTmp(getConfigPath('fish'))).toBe(true);
+  });
+
+  it('never edits the real AI agent and editor configs, or runs the real claude CLI', () => {
+    const env = defaultAgentEnv();
+    expect(env.claude).toBeUndefined();
+    for (const client of agentClients(env)) {
+      expect(inTmp(client.file)).toBe(true);
+      expect(inTmp(client.installedDir)).toBe(true);
+    }
   });
 
   it('keeps the shell hooks from starting daemons or wrapping themselves', () => {

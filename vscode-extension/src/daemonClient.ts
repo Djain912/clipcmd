@@ -248,3 +248,39 @@ export async function getDaemonStatus(options: DaemonStatusOptions = {}): Promis
       };
   }
 }
+
+/**
+ * GET a daemon path and resolve with the status and text, or undefined when
+ * the daemon is not running or does not answer. Never rejects.
+ */
+export function daemonGet(
+  requestPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<{ status: number; body: string } | undefined> {
+  const info = getDaemonPortInfo();
+  if (!info) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: { status: number; body: string } | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      resolve(result);
+    };
+    const req = http.get({ host: '127.0.0.1', port: info.port, path: requestPath, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES) finish(undefined);
+        else chunks.push(chunk);
+      });
+      res.on('end', () => finish({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', () => finish(undefined));
+      res.on('close', () => finish(undefined));
+    });
+    const timer = setTimeout(() => finish(undefined), timeoutMs);
+    req.on('error', () => finish(undefined));
+  });
+}
