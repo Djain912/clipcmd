@@ -75,13 +75,13 @@ for (const shell of SHELLS) {
 
     it('records commands with exit codes and prints buttons', async () => {
       const out = await run(["echo 'a|b' | cat", 'false', "echo '100% & é'"].join('\n'));
-      // (fish also records the harness's final `exit`, a real command there)
+      // (`exit` is never recorded as a command, so the harness's final one gets no buttons either)
       expect(daemon.ringBuffer.getAll().filter((b) => b.command !== 'exit').map((b) => [b.command, b.exitCode])).toEqual([
         ["echo 'a|b' | cat", 0],
         ['false', 1],
         ["echo '100% & é'", 0],
       ]);
-      expect(out.split('[COPY CMD]').length - 1).toBe(shell.name === 'fish' ? 4 : 3); // fish: + the `exit`
+      expect(out.split('[COPY CMD]').length - 1).toBe(3);
     });
 
     it('tells the daemon which terminal it runs in (Windows Terminal needs other links)', async () => {
