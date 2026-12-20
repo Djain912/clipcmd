@@ -2,6 +2,10 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 — 2026-12-20
+
+- README: the new 35-second video of 0.1.0 (the `[→ AI]` button, the copy buttons, Alt+Shift+C, the MCP server and `clipcmd init`). No code changes.
+
 ## 0.1.0 — 2026-12-17
 
 - **`[→ AI]` sends a command and its output to your AI agent.** It is typed into the prompt of a terminal agent (Claude Code, Codex, Gemini CLI, Copilot CLI, Aider, ...) running in another tab, preferring one in the same folder, as a paste that you send. Agents running in `clipcmd shell` or in VS Code (with the extension) can receive it. Without an agent, VS Code's chat gets it, and anywhere else the clipboard, formatted for a chat (`I ran this in ~/app and it failed with exit code 1: ...`). Secrets (API keys, tokens, `Authorization:` headers, passwords in URLs, private keys, `API_KEY=...`) are replaced with `[REDACTED]`. Settings: `"agentButton"`, `"hideSecrets"` and `"agents"` (more agent commands). Daemon route: `GET /send?id=…` or `?sid=…`.

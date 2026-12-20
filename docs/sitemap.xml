@@ -4,7 +4,7 @@
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://djain912.github.io/clipcmd/</loc>
-    <lastmod>2026-10-03</lastmod>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image><image:loc>https://djain912.github.io/clipcmd/assets/og-image.jpg</image:loc></image:image>
@@ -12,10 +12,10 @@
     <image:image><image:loc>https://djain912.github.io/clipcmd/demo.png</image:loc></image:image>
     <video:video>
       <video:thumbnail_loc>https://djain912.github.io/clipcmd/assets/poster.jpg</video:thumbnail_loc>
-      <video:title>clipcmd in 25 seconds</video:title>
-      <video:description>Copying a failed build into an AI agent by hand, then one Ctrl+click on [COPY BOTH] and a complete paste with clipcmd.</video:description>
+      <video:title>clipcmd 0.1.0 in 35 seconds</video:title>
+      <video:description>One click on [→ AI] sends a failed build and its output to an AI agent with secrets hidden, then the copy buttons, Alt+Shift+C, the MCP server and clipcmd init.</video:description>
       <video:content_loc>https://djain912.github.io/clipcmd/clipcmd-launch.mp4</video:content_loc>
-      <video:duration>25</video:duration>
+      <video:duration>35</video:duration>
     </video:video>
   </url>
 </urlset>
