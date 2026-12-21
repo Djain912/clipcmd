@@ -2,7 +2,7 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.2 — 2026-12-21
 
 - **The daemon starts again after a shutdown or reboot.** If the computer shut down while the daemon was running, its lock and port files could name a process number that another process got afterwards, so every start gave up with "Another daemon is already running" and `clipcmd status` said "alive but not responding". Now a daemon that does not answer on its port no longer holds the lock once it is past startup (this also covers Windows Fast Startup, which keeps the boot time), and a process number recorded before the last boot is ignored.
 - **`clipcmd doctor` checks curl and the clipboard.** The bash, zsh and fish hooks need `curl` (a fresh Ubuntu desktop does not have it), so without it no buttons appeared and doctor said all was well. On Linux, doctor also checks that the clipboard works (xsel and a desktop session).
