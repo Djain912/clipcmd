@@ -156,8 +156,10 @@ describe('daemon lifecycle via the CLI', () => {
   });
 
   it('starts when a lock and port file left by a shutdown name a pid that another process now has', async () => {
-    // Our own pid is alive and is not a daemon; nothing listens on `port`
-    const old = new Date(Date.now() - 60000);
+    // Our own pid is alive and is not a daemon; nothing listens on `port`. Past the lock's
+    // 10s startup grace, yet after boot even on a CI runner that started seconds ago (as after
+    // a Windows Fast Startup, where the boot time stays): only the takeover can help.
+    const old = new Date(Date.now() - 15000);
     for (const [name, content] of [['daemon.lock', `${process.pid}`], ['port', `${port}:${process.pid}`]]) {
       fs.writeFileSync(path.join(configDir, name), content);
       fs.utimesSync(path.join(configDir, name), old, old);
