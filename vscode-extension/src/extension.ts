@@ -27,6 +27,8 @@ const INBOX_POLL_MS = 300;
 
 /** globalState key: the user asked not to be told about a missing or unset-up CLI. */
 const CLI_NOTICE_DISMISSED = 'clipcmd.cliNoticeDismissed';
+/** globalState key: the clipcmd version that `clipcmd doctor` found set up. */
+const CLI_SET_UP_VERSION = 'clipcmd.cliSetUpVersion';
 
 /** Typed into a new terminal by the Install button: the npm package, then its shell setup. */
 export const INSTALL_LINES = ['npm install -g clipcmd', 'clipcmd init'];
@@ -109,7 +111,10 @@ export async function checkCli(state: vscode.Memento, options: CheckCliOptions =
       .then((choice) => answer(choice, INSTALL_LINES));
     return 'missing';
   }
-  // Installed: is it set up for a shell? (`clipcmd doctor` fails without a hook)
+  // Installed: is it set up for a shell? (`clipcmd doctor` fails without a hook.) Doctor
+  // starts PowerShell and a test process, so it runs once per clipcmd version, not per window.
+  const installed = version.stdout.trim();
+  if (installed !== '' && state.get<string>(CLI_SET_UP_VERSION) === installed) return 'ok';
   const doctor = await runCli(['doctor'], cliPath());
   if (/No shell hook installed/.test(doctor.stdout + doctor.stderr)) {
     void vscode.window
@@ -121,6 +126,7 @@ export async function checkCli(state: vscode.Memento, options: CheckCliOptions =
       .then((choice) => answer(choice, SET_UP_LINES));
     return 'not-set-up';
   }
+  await state.update(CLI_SET_UP_VERSION, installed);
   return 'ok';
 
   function answer(choice: string | undefined, lines: string[]): void {

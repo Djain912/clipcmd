@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
-
-- README: the new 35-second video of clipcmd 0.1.0.
+## 0.0.5 — 2026-12-21
 
 - **`[→ AI]` in VS Code's terminal** (clipcmd CLI with `[→ AI]`): a command and its output go into the terminal agent running in another VS Code terminal (Claude Code, Codex, Gemini CLI, ...) as a paste, or into the chat (Copilot) when no agent runs, typed in for you to send. In Cursor and Windsurf, their chat opens with the text on the clipboard.
 - **clipcmd: Send Last Command and Output to AI** does the same for the active terminal's newest command.
 - Recognizes the button line with `[→ AI]`, so it is never copied as part of the output.
+- Checks whether the clipcmd npm package is set up (`clipcmd doctor`) once per clipcmd version instead of in every new window: doctor starts PowerShell and a test process.
+- README: the new 35-second video of clipcmd 0.1.0.
 
 ## 0.0.4 — 2026-12-13
 

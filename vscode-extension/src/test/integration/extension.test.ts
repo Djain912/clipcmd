@@ -458,6 +458,19 @@ process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d
     assert.deepEqual(shown, []);
   });
 
+  test('runs `clipcmd doctor` once per clipcmd version, not in every window', async () => {
+    const dir = path.join(scratch, 'ready-once');
+    await setCliPath(fakeCli(dir, '0.0.4'));
+    const state = memento();
+    assert.equal(await checkCli(state), 'ok');
+    assert.equal(await checkCli(state), 'ok');
+    const calls = () => fs.readFileSync(path.join(dir, 'args.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(calls(), ['--version', 'doctor', '--version']);
+    await setCliPath(fakeCli(dir, '0.0.5')); // an update
+    assert.equal(await checkCli(state), 'ok');
+    assert.deepEqual(calls().slice(3), ['--version', 'doctor']);
+  });
+
   test("Don't Show Again mutes the notice", async () => {
     await setCliPath(path.join(scratch, 'missing', process.platform === 'win32' ? 'clipcmd.cmd' : 'clipcmd'));
     const state = memento();
