@@ -159,19 +159,24 @@ function setUpAgents(): void {
 }
 
 /**
- * Terminals that start bash as a login shell (macOS Terminal, Git Bash) read
- * ~/.bash_profile, not ~/.bashrc. Warn when ~/.bash_profile exists but does
- * not appear to load ~/.bashrc, since the hook would then never run.
+ * Terminals that start bash as a login shell (macOS Terminal, Git Bash, SSH)
+ * read the first of ~/.bash_profile, ~/.bash_login and ~/.profile, not
+ * ~/.bashrc. Warn when that file does not appear to load ~/.bashrc, since the
+ * hook would then never run.
  */
 export function loginShellWarning(home: string = os.homedir()): string | undefined {
-  const profile = path.join(home, '.bash_profile');
-  let content: string;
-  try {
-    content = fs.readFileSync(profile, 'utf8');
-  } catch {
-    return undefined;
+  let profile = '';
+  let content: string | undefined;
+  for (const name of ['.bash_profile', '.bash_login', '.profile']) {
+    profile = path.join(home, name);
+    try {
+      content = fs.readFileSync(profile, 'utf8');
+      break;
+    } catch {
+      // bash tries the next one
+    }
   }
-  if (content.includes('bashrc')) return undefined;
+  if (content === undefined || content.includes('bashrc')) return undefined;
   return (
     `Note: ${profile} does not load ~/.bashrc, so login shells will not run the hook.\n` +
     `Add this line to ${profile}:\n  [ -f ~/.bashrc ] && . ~/.bashrc`

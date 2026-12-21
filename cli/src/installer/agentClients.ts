@@ -544,6 +544,7 @@ export function removeFromAgentClients(env: AgentEnv = defaultAgentEnv()): Setup
       continue;
     }
     try {
+      backup(client, text);
       fs.writeFileSync(client.file, edited, 'utf8');
       results.push({ client, status: 'removed' });
     } catch (err) {

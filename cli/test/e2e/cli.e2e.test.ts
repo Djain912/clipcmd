@@ -155,6 +155,19 @@ describe('daemon lifecycle via the CLI', () => {
     expect(alive(portFile()!.pid)).toBe(true);
   });
 
+  it('starts when a lock and port file left by a shutdown name a pid that another process now has', async () => {
+    // Our own pid is alive and is not a daemon; nothing listens on `port`
+    const old = new Date(Date.now() - 60000);
+    for (const [name, content] of [['daemon.lock', `${process.pid}`], ['port', `${port}:${process.pid}`]]) {
+      fs.writeFileSync(path.join(configDir, name), content);
+      fs.utimesSync(path.join(configDir, name), old, old);
+    }
+    const r = await cli(['start']);
+    expect(r.code).toBe(0);
+    expect(portFile()!.pid).not.toBe(process.pid);
+    expect(fs.readFileSync(path.join(configDir, 'daemon.log'), 'utf8')).toContain('Took over the lock of a daemon that no longer answers');
+  });
+
   it('stop cleans up a stale port file', async () => {
     fs.writeFileSync(path.join(configDir, 'port'), `${port}:${deadPid()}`);
     const r = await cli(['stop']);
@@ -297,6 +310,13 @@ describe('doctor', () => {
     expect(r.stdout).toContain('[WARN] The bash hook is from another clipcmd version');
     expect(r.stdout).toContain('Run `clipcmd init bash`');
     expect(r.stdout).toContain('[WARN] Daemon stopped with `clipcmd stop`');
+  });
+
+  it('fails when the bash hook is installed but curl is not', async () => {
+    expect((await cli(['init', 'bash'])).code).toBe(0);
+    const r = await cli(['doctor'], { PATH: path.dirname(process.execPath), Path: undefined });
+    expect(r.stdout).toContain('[FAIL] curl is not installed');
+    expect(r.code).toBe(1);
   });
 
   it('init and doctor point out a missing VS Code extension when VS Code is installed', async () => {

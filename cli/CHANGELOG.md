@@ -2,6 +2,16 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **The daemon starts again after a shutdown or reboot.** If the computer shut down while the daemon was running, its lock and port files could name a process number that another process got afterwards, so every start gave up with "Another daemon is already running" and `clipcmd status` said "alive but not responding". Now a daemon that does not answer on its port no longer holds the lock once it is past startup (this also covers Windows Fast Startup, which keeps the boot time), and a process number recorded before the last boot is ignored.
+- **`clipcmd doctor` checks curl and the clipboard.** The bash, zsh and fish hooks need `curl` (a fresh Ubuntu desktop does not have it), so without it no buttons appeared and doctor said all was well. On Linux, doctor also checks that the clipboard works (xsel and a desktop session).
+- `clipcmd mcp` answers a client that asks for an unknown protocol version with its newest one (`2025-11-25`), as the MCP specification asks.
+- `clipcmd uninstall --all` backs up each AI agent's config before removing clipcmd from it, as `init` does before adding it.
+- `clipcmd init` warns when a bash login shell will not run the hook because `~/.bash_login` or `~/.profile` (the first one bash reads) does not load `~/.bashrc`; it only checked `~/.bash_profile`.
+- `init` and `doctor` see the VS Code extension on a host reached with Remote - SSH, WSL or a dev container (`~/.vscode-server`).
+- README: the `[→ AI]` section says what secret hiding can miss.
+
 ## 0.1.1 — 2026-12-20
 
 - README: the new 35-second video of 0.1.0 (the `[→ AI]` button, the copy buttons, Alt+Shift+C, the MCP server and `clipcmd init`). No code changes.

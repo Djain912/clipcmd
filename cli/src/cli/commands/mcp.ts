@@ -262,7 +262,8 @@ export function createMcpServer(options: {
       case 'initialize': {
         const asked = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
         return result({
-          protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[1],
+          // An unknown version: answer with our newest, as the MCP spec asks
+          protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'clipcmd', title: 'clipcmd terminal history', version: options.version },
           instructions: INSTRUCTIONS,

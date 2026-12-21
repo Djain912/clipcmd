@@ -22,7 +22,7 @@ import {
 import { isPowerShell, SUPPORTED_SHELLS, SupportedShell } from '../../installer/shellDetector';
 import { findWindowsTerminalSettings, parseJsonc } from '../../installer/windowsTerminal';
 import { EXTENSION_INSTALL, getVscodeStatus } from '../../installer/vscode';
-import { agentClientStatus, defaultAgentEnv, jetBrainsInstalled } from '../../installer/agentClients';
+import { agentClientStatus, defaultAgentEnv, findOnPath, jetBrainsInstalled } from '../../installer/agentClients';
 import { describePid, getDaemonState } from '../../shared/daemonClient';
 import { getShortcutTemplatePath } from '../../shared/windowsShortcuts';
 import { loadNodePty } from '../../shared/nodePty';
@@ -117,8 +117,18 @@ export async function runChecks(): Promise<Check[]> {
       }
     }
   }
+  // The bash, zsh and fish hooks talk to the daemon with curl; without it no buttons appear
+  if (hooked.some((shell) => !isPowerShell(shell)) && !findOnPath('curl')) {
+    checks.push({
+      level: 'fail',
+      title: 'curl is not installed: the bash, zsh and fish hooks need it, so no buttons appear',
+      fix: 'Install curl (Debian/Ubuntu: sudo apt install curl; Fedora: sudo dnf install curl), then open a new terminal.',
+    });
+  }
 
   checks.push(await checkPty());
+  const clipboard = await checkClipboard();
+  if (clipboard) checks.push(clipboard);
 
   const scheme = urlScheme();
   if (isProtocolHandlerInstalled()) {
@@ -227,6 +237,31 @@ function checkAgents(): Check[] {
     });
   }
   return checks;
+}
+
+/**
+ * On Linux, copying goes through xsel (clipboardy ships one for x86-64 only)
+ * and needs a desktop session: X11, or XWayland under Wayland. Reading the
+ * clipboard tests that without changing it.
+ */
+async function checkClipboard(): Promise<Check | undefined> {
+  if (process.platform !== 'linux') return undefined;
+  try {
+    const { default: clipboard } = await import('clipboardy');
+    let timer: NodeJS.Timeout | undefined;
+    // xsel waits for the clipboard's owner without a time limit
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('no answer within 5s')), 5000);
+    });
+    await Promise.race([clipboard.read(), timeout]).finally(() => clearTimeout(timer));
+    return { level: 'ok', title: 'Clipboard available' };
+  } catch (err) {
+    return {
+      level: 'warn',
+      title: `Buttons cannot copy here, the clipboard is not available (${err instanceof Error ? err.message.split('\n')[0] : String(err)})`,
+      fix: 'Install xsel (Debian/Ubuntu: sudo apt install xsel) and run clipcmd in a desktop session (X11, or Wayland with XWayland).',
+    };
+  }
 }
 
 interface MiniPty {

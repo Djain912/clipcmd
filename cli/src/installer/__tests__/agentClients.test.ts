@@ -14,6 +14,7 @@ import {
   withTomlServer,
 } from '../agentClients';
 import { parseJsonc } from '../windowsTerminal';
+import { getConfigDir } from '../../config/paths';
 import { makeTempDir, removeDir } from '../../../test/helpers';
 
 const CMD: McpCommand = { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\clipcmd\\bin\\clipcmd.js', 'mcp'] };
@@ -186,6 +187,8 @@ describe('setting up the installed agents and editors', () => {
       ['Codex', 'removed'],
     ]);
     expect(read(env.home, '.gemini', 'settings.json')).toEqual({ theme: 'GitHub', mcpServers: {} });
+    // Backed up as it was before the removal
+    expect(read(getConfigDir(), 'backups', 'gemini-cli-settings.json')).toEqual({ theme: 'GitHub', mcpServers: { clipcmd: ENTRY } });
     expect(fs.readFileSync(path.join(env.home, '.codex', 'config.toml'), 'utf8')).not.toContain('clipcmd');
     expect(removeFromAgentClients(env)).toEqual([]);
     expect(agentClientStatus(env, CMD).every((s) => s.state === 'missing')).toBe(true);

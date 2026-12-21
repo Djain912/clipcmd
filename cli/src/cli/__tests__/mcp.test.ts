@@ -56,7 +56,7 @@ describe('clipcmd mcp (protocol)', () => {
       result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'clipcmd', version: '9.9.9' } },
     });
     const future = await handle({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2099-01-01' } });
-    expect((future as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2025-06-18');
+    expect((future as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2025-11-25');
     expect(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined();
     expect(await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
   });

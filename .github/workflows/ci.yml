@@ -21,13 +21,10 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Every OS with every Node version. Private repositories bill macOS
-      # minutes at 10x and Windows at 2x, so there Windows and macOS test
-      # Node 22 only; public repositories run the whole matrix for free.
+      # Every OS with every Node version
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [20, 22, 24]
-        exclude: ${{ fromJSON(github.event.repository.private && '[{"os":"windows-latest","node":20},{"os":"windows-latest","node":24},{"os":"macos-latest","node":20},{"os":"macos-latest","node":24}]' || '[]') }}
     defaults:
       run:
         working-directory: cli

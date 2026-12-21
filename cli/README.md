@@ -131,7 +131,7 @@ Ctrl+click **`[→ AI]`** after a command that printed something, and clipcmd ha
   ```
   ````
 
-**Secrets stay out.** API keys and tokens (OpenAI, Anthropic, GitHub, AWS, Stripe, Slack, npm, Hugging Face, JWTs, ...), `Authorization:` headers, passwords in URLs, private keys and values like `API_KEY=...` or `--password ...` are replaced with `[REDACTED]`, and clipcmd says how many it hid. `"hideSecrets": false` turns that off; `"agentButton": false` hides the button. Commands that start an agent do not get the button; add your own agent commands with `"agents": ["my-agent"]`.
+**Known secret formats are hidden.** API keys and tokens (OpenAI, Anthropic, GitHub, AWS, Stripe, Slack, npm, Hugging Face, JWTs, ...), `Authorization:` headers, passwords in URLs, private keys and values like `API_KEY=...` or `--password ...` are replaced with `[REDACTED]`, and clipcmd says how many it hid. This works by recognizing formats, so a secret in an unusual format can get through: glance at the text before you send it. `"hideSecrets": false` turns that off; `"agentButton": false` hides the button. Commands that start an agent do not get the button; add your own agent commands with `"agents": ["my-agent"]`.
 
 In VS Code, **clipcmd: Send Last Command and Output to AI** in the Command Palette does the same for the active terminal's newest command.
 

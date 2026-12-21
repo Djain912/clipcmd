@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -49,6 +50,13 @@ describe('port file I/O', () => {
     expect(fs.readdirSync(path.dirname(file))).toEqual(['port']);
     writePortFile(4001, 78, file);
     expect(readPortFile(file)).toEqual({ port: 4001, pid: 78 });
+  });
+
+  it('forgets the pid in a file from before the last boot, keeping the port', () => {
+    writePortFile(4000, process.pid, file);
+    const beforeBoot = new Date(Date.now() - os.uptime() * 1000 - 60000);
+    fs.utimesSync(file, beforeBoot, beforeBoot);
+    expect(readPortFile(file)).toEqual({ port: 4000, pid: undefined });
   });
 
   it('readPortFile never throws (missing file, directory in its place)', () => {

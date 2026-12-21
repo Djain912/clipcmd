@@ -70,6 +70,7 @@ You need [Node.js](https://nodejs.org) 20 or newer (`node -v` tells you which on
 
    ```bash
    npm install -g clipcmd
+   ```
 
 2. **Set it up for your shell** (run this in the shell you use; once per shell):
 

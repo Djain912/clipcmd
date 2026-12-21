@@ -55,6 +55,25 @@ export function acquireDaemonLock(pid: number = process.pid): boolean {
   return false;
 }
 
+/**
+ * Removes a lock that is past startup when its daemon does not answer. Its pid can be
+ * alive all the same: a shutdown kills the daemon without cleanup, and after a Windows
+ * Fast Startup shutdown (which keeps the boot time) another process may get that pid.
+ * Returns true if the lock was removed; then call acquireDaemonLock again.
+ */
+export async function removeUnansweredLock(daemonAnswers: () => Promise<boolean>): Promise<boolean> {
+  const file = getLockFile();
+  try {
+    const owner = fs.readFileSync(file, 'utf8');
+    if (Date.now() - fs.statSync(file).mtimeMs < STARTUP_GRACE_MS || (await daemonAnswers())) return false;
+    if (fs.readFileSync(file, 'utf8') !== owner) return false; // another daemon took it meanwhile
+    fs.rmSync(file, { force: true });
+    return true;
+  } catch {
+    return false; // gone meanwhile
+  }
+}
+
 /** Releases the lock if (and only if) we own it. */
 export function releaseDaemonLock(pid: number = process.pid): void {
   const file = getLockFile();

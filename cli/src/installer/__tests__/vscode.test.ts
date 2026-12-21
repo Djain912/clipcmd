@@ -36,6 +36,11 @@ describe('getVscodeStatus', () => {
     expect(getVscodeStatus(home)).toEqual({ installed: true, extension: true });
   });
 
+  it('a host reached with Remote - SSH, WSL or a dev container counts too', () => {
+    fs.mkdirSync(path.join(extensions('.vscode-server'), 'djain912.clipcmd-0.0.5'));
+    expect(getVscodeStatus(home)).toEqual({ installed: true, extension: true });
+  });
+
   it('another extension whose name starts the same is not clipcmd', () => {
     fs.mkdirSync(path.join(extensions(), 'djain912.clipcmdx-1.0.0'));
     expect(getVscodeStatus(home).extension).toBe(false);

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ConfigManager } from '../config/config';
 import { getConfigDir, getLogFile } from '../config/paths';
-import { acquireDaemonLock, releaseDaemonLock } from '../config/daemonLock';
+import { acquireDaemonLock, releaseDaemonLock, removeUnansweredLock } from '../config/daemonLock';
 import { isProcessAlive, readPortFile, removePortFileIfOwned, writeHistoryKey } from '../config/portFile';
 import { checkHealth } from '../shared/daemonClient';
 import { getHandlerScriptPath, isProtocolHandlerInstalled, refreshHandlerScript } from '../installer/protocolHandler';
@@ -81,8 +81,13 @@ async function main(): Promise<void> {
 
   // Two quick `clipcmd start`s must not leave two daemons fighting over the Port_File.
   if (!acquireDaemonLock()) {
-    log('Another daemon is already running or starting; exiting');
-    return;
+    const registered = readPortFile();
+    const answers = async () => registered !== undefined && (await checkHealth(registered.port, 3000));
+    if (!((await removeUnansweredLock(answers)) && acquireDaemonLock())) {
+      log('Another daemon is already running or starting; exiting');
+      return;
+    }
+    log('Took over the lock of a daemon that no longer answers');
   }
   // Released on every exit path, including crashes
   process.on('exit', () => releaseDaemonLock());

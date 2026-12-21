@@ -56,4 +56,11 @@ describe('loginShellWarning', () => {
     fs.writeFileSync(path.join(home, '.bash_profile'), 'source ~/.bashrc\n');
     expect(loginShellWarning(home)).toBeUndefined();
   });
+
+  it('checks the file bash reads first: ~/.bash_profile, else ~/.bash_login, else ~/.profile', () => {
+    fs.writeFileSync(path.join(home, '.profile'), 'export X=1\n');
+    expect(loginShellWarning(home)).toContain(`${path.join(home, '.profile')} does not load ~/.bashrc`);
+    fs.writeFileSync(path.join(home, '.bash_login'), '. ~/.bashrc\n');
+    expect(loginShellWarning(home)).toBeUndefined(); // bash never reads ~/.profile now
+  });
 });

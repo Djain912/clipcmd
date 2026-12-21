@@ -55,7 +55,8 @@ export async function stopDaemon(): Promise<StopResult> {
 
   const deadline = Date.now() + STOP_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    if (readPortFile()?.pid !== pid && (pid === undefined || !isProcessAlive(pid))) {
+    const now = readPortFile();
+    if ((now === undefined || now.pid !== pid) && (pid === undefined || !isProcessAlive(pid))) {
       return { status: 'stopped', pid };
     }
     await sleep(100);

@@ -19,11 +19,12 @@ export interface VscodeStatus {
 
 /**
  * VS Code keeps its user data in ~/.vscode (Insiders: ~/.vscode-insiders),
- * created on first start, with one folder per installed extension.
+ * created on first start, with one folder per installed extension. On a host
+ * reached with Remote - SSH, WSL or a dev container, extensions live in ~/.vscode-server.
  */
 export function getVscodeStatus(home: string = os.homedir()): VscodeStatus {
   const status: VscodeStatus = { installed: false, extension: false };
-  for (const dir of ['.vscode', '.vscode-insiders']) {
+  for (const dir of ['.vscode', '.vscode-insiders', '.vscode-server', '.vscode-server-insiders']) {
     const root = path.join(home, dir);
     if (!fs.existsSync(path.join(root, 'extensions'))) continue;
     status.installed = true;

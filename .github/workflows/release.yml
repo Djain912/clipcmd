@@ -67,8 +67,7 @@ jobs:
       - run: npm ci
       - name: Publish to npm
         if: env.NODE_AUTH_TOKEN != ''
-        # Provenance needs a public repository
-        run: npm publish --access public ${{ github.event.repository.private && ' ' || '--provenance' }}
+        run: npm publish --access public --provenance
       - name: NPM_TOKEN is not set
         if: env.NODE_AUTH_TOKEN == ''
         run: echo "::warning::NPM_TOKEN secret not set; skipped publishing to npm (see RELEASING.md)"

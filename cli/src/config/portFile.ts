@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { getHistoryKeyFile, getPortFile } from './paths';
@@ -27,7 +28,11 @@ export function parsePortFile(content: string): PortFileInfo | undefined {
 /** Reads and parses the Port_File. Never throws: unreadable counts as absent. */
 export function readPortFile(file: string = getPortFile()): PortFileInfo | undefined {
   try {
-    return parsePortFile(fs.readFileSync(file, 'utf8'));
+    const info = parsePortFile(fs.readFileSync(file, 'utf8'));
+    // A pid from before the last boot names a process that is gone, even if a service now
+    // has the same number. Without it, callers fall back to a health check on the port.
+    if (info?.pid !== undefined && fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) info.pid = undefined;
+    return info;
   } catch {
     return undefined;
   }
