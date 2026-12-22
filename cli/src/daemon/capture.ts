@@ -10,6 +10,8 @@ export interface CaptureSource {
   startCapture(blockId: string, sessionId: string): void;
   /** Returns the raw output produced since startCapture for this block. */
   endCapture(blockId: string): string | Promise<string>;
+  /** The output so far of a block that is still running ('' if unknown). */
+  peekCapture?(blockId: string): string;
   /** True if output is being captured for this session (e.g. it runs inside `clipcmd shell`). */
   isCapturing?(sessionId: string): boolean;
 }
@@ -89,8 +91,18 @@ export class FileTailCapture implements CaptureSource {
     if (!entry) return '';
 
     if (fileSize(entry.file) === undefined) return '';
-    const size = await this.waitForQuiet(entry.file);
+    return this.read(entry, await this.waitForQuiet(entry.file));
+  }
 
+  /** The output a running block has produced so far, without ending its capture. */
+  peekCapture(blockId: string): string {
+    const entry = this.pending.get(blockId);
+    const size = entry && fileSize(entry.file);
+    return entry && size !== undefined ? this.read(entry, size) : '';
+  }
+
+  /** Bytes from the block's offset to `size`, at most maxBytes (the newest). */
+  private read(entry: { file: string; offset: number }, size: number): string {
     // A smaller file means it was truncated or rotated mid-command: read it all.
     let start = size < entry.offset ? 0 : entry.offset;
     if (size - start > this.maxBytes) {

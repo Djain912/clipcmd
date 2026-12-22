@@ -150,7 +150,14 @@ In VS Code, **clipcmd: Send Last Command and Output to AI** in the Command Palet
 | Gemini CLI | `~/.gemini/settings.json` |
 | Codex | `~/.codex/config.toml` |
 
-Restart the app, then just ask: *"why did my build fail?"*, *"fix the error from my last command"*. The agent can list your recent commands with their exit codes and folders (`list_recent_commands`), read a command's output (`get_command_output`) and find the newest failure (`get_last_failure`), with secrets hidden as above. It sees only what clipcmd keeps: your last `ringBufferSize` commands, in the daemon's memory.
+Restart the app, then just ask: *"why did my build fail?"*, *"fix the error from my last command"*, *"what is my dev server logging?"*. The agent reads your terminal instead of running the command again or asking you to paste, with secrets hidden as above:
+
+- `get_last_failure`: the newest failed command and its output.
+- `list_recent_commands`: your recent commands with their exit codes and folders, and the ones still running.
+- `get_command_output`: a command and its output, or any part of it by line. For a command still running (a dev server, a watcher) it is the output so far, and the agent can read just the new lines later. Terminals inside `clipcmd shell` have it while the command runs; VS Code sends the output when the command finishes.
+- `search_output`: only the lines matching a pattern, with the lines around them, so a 5,000-line test log costs a few hundred tokens instead of tens of thousands.
+
+Output reaches the agent as plain text: no colors, a progress bar as its last frame, a line repeated 300 times as one line and a count. Agents see only what clipcmd keeps: your last `ringBufferSize` commands, in the daemon's memory.
 
 Files are edited in place (comments and other servers stay; the original goes to `~/.config/clipcmd/backups/`), and only for apps that are installed; `clipcmd doctor` lists them. **JetBrains AI Assistant** keeps its servers in the IDE: add one under *Settings → Tools → AI Assistant → Model Context Protocol (MCP)* with the command `clipcmd init` prints. **Any other MCP client**: the command is `clipcmd mcp` (stdio). `clipcmd init --no-agents` skips all this; `clipcmd uninstall --all` removes it.
 

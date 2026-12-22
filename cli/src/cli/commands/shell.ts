@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { Terminal } from '@xterm/headless';
 import type { IMarker } from '@xterm/headless';
 import { getSessionsDir } from '../../config/paths';
-import { AgentMessage, inboxFile, take } from '../../shared/agentInbox';
+import { AgentMessage, answerRunningOutput, inboxFile, runningOutputFiles, take } from '../../shared/agentInbox';
 import { loadNodePty } from '../../shared/nodePty';
 import { ensureDaemon, isStoppedByUser } from './start';
 import { readPortFile } from '../../config/portFile';
@@ -73,7 +73,9 @@ export interface ShellDeps {
   ensureDaemon: () => Promise<unknown>;
   /** Takes text the daemon left for this session (the [→ AI] button). */
   takeMessage: (sessionId: string) => AgentMessage | undefined;
-  /** How often to look for that text. */
+  /** Answers the daemon when it asks what the running command has shown so far (for `clipcmd mcp`). */
+  answerRunningOutput: (sessionId: string, running: () => { seq: number; text: string } | undefined) => void;
+  /** How often to look for that text and those questions. */
   inboxPollMs: number;
   /**
    * Calls the listener when the terminal is closed under the session (SIGHUP;
@@ -93,6 +95,7 @@ const defaultDeps = (): ShellDeps => ({
   sendOutput: postOutput,
   ensureDaemon: async () => (isStoppedByUser() ? undefined : ensureDaemon(3000)),
   takeMessage: (sessionId) => take(getSessionsDir(), sessionId),
+  answerRunningOutput: (sessionId, running) => answerRunningOutput(getSessionsDir(), sessionId, running),
   inboxPollMs: 250,
   onHangup: (listener) => {
     const handler = () => {
@@ -332,6 +335,16 @@ export class OutputCapture {
     }
   }
 
+  /** What the command still running has displayed so far, as the terminal shows it. */
+  running(): { seq: number; text: string } | undefined {
+    const capture = this.current;
+    if (!capture) return undefined;
+    const buffer = this.term.buffer.normal;
+    // A marker scrolled out of the scrollback is disposed: then all that is left
+    const first = capture.marker.isDisposed || capture.marker.line < 0 ? 0 : capture.marker.line;
+    return { seq: capture.seq, text: extractText(this.term, first, buffer.baseY + buffer.cursorY + 1, capture.skipEcho) };
+  }
+
   private buttonsLine(capture: Capture): number {
     const buffer = this.term.buffer.normal;
     const first = capture.marker.isDisposed || capture.marker.line < 0 ? 0 : capture.marker.line;
@@ -485,6 +498,7 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
   const inbox = setInterval(() => {
     const message = deps.takeMessage(sessionId);
     if (message?.mode === 'paste' && pasteMode.enabled) pty.write(asPaste(message.text));
+    deps.answerRunningOutput(sessionId, () => capture.running());
   }, deps.inboxPollMs);
   inbox.unref?.();
 
@@ -514,6 +528,7 @@ export async function run(args: string[], deps: ShellDeps = defaultDeps()): Prom
   const removeSessionFiles = () => {
     fs.rmSync(sessionFile, { force: true });
     fs.rmSync(inboxFile(sessionsDir, sessionId), { force: true });
+    for (const file of Object.values(runningOutputFiles(sessionsDir, sessionId))) fs.rmSync(file, { force: true });
   };
   const stopHangup = deps.onHangup(() => {
     removeSessionFiles();

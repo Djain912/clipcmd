@@ -11,7 +11,7 @@ import type { ButtonLinks } from '../shared/windowsShortcuts';
 import { removePortFileIfOwned, writePortFile } from '../config/portFile';
 import { getSessionsDir } from '../config/paths';
 import { agentOf, formatForAgent } from '../shared/agents';
-import { deliver } from '../shared/agentInbox';
+import { askRunningOutput, deliver } from '../shared/agentInbox';
 
 /** The `term` hooks send from the Claude desktop app's terminal (TERM_PROGRAM). */
 export const CLAUDE_DESKTOP_TERM = 'claude-desktop';
@@ -743,9 +743,10 @@ export class DaemonServer {
   /**
    * /history — finished commands, newest first, as JSON (for `clipcmd mcp`).
    * ?limit=N (default 20), ?failed=1 for failures only, ?id=.. for one
-   * command. Output is included for ?id=.., or with ?output=1 for up to 10.
+   * command, finished or still running. Output is included for ?id=.., or
+   * with ?output=1 for up to 10 finished commands.
    */
-  private handleHistory(query: URLSearchParams, res: http.ServerResponse, req: http.IncomingMessage): void {
+  private async handleHistory(query: URLSearchParams, res: http.ServerResponse, req: http.IncomingMessage): Promise<void> {
     if (this.historyKey !== undefined && req.headers['x-clipcmd-key'] !== this.historyKey) {
       send(res, 403, 'Missing or wrong X-Clipcmd-Key (see ~/.config/clipcmd/history-key)');
       return;
@@ -773,19 +774,37 @@ export class DaemonServer {
       outputChars: b.output.length,
       ...(withOutput ? { output: b.output } : {}),
     }));
-    const running = [...this.currentBlocks.values()].map((b) => ({
-      command: b.command,
-      pwd: b.pwd,
-      startedAt: b.timestamp,
-      session: b.sessionId ?? null,
-      terminal: b.term ?? null,
-      agent: agentOf(b.command, this.agents) ?? null,
-    }));
-    if (id !== null && commands.length === 0) {
+    const running = await Promise.all(
+      [...this.currentBlocks.values()]
+        .filter((b) => id === null || b.id === id)
+        .map(async (b) => ({
+          id: b.id,
+          command: b.command,
+          pwd: b.pwd,
+          startedAt: b.timestamp,
+          session: b.sessionId ?? null,
+          terminal: b.term ?? null,
+          agent: agentOf(b.command, this.agents) ?? null,
+          ...(id !== null ? { output: await this.runningOutput(b) } : {}),
+        }))
+    );
+    if (id !== null && commands.length === 0 && running.length === 0) {
       send(res, 404, JSON.stringify({ error: 'That command is no longer in clipcmd\'s history.' }), 'application/json');
       return;
     }
     send(res, 200, JSON.stringify({ commands, running }), 'application/json');
+  }
+
+  /**
+   * What a command still running has shown so far. Only `clipcmd shell` has
+   * that (VS Code sends output when a command ends): as its screen shows it when
+   * it answers, else the raw bytes it recorded.
+   */
+  private async runningOutput(block: Block): Promise<string> {
+    const sid = block.sessionId;
+    if (!sid || !this.capture.isCapturing?.(sid)) return '';
+    const shown = block.seq === undefined ? undefined : await askRunningOutput(this.sessionsDir(), sid, block.seq);
+    return shown ?? this.capture.peekCapture?.(block.id) ?? '';
   }
 
   /**

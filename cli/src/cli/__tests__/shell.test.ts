@@ -98,6 +98,35 @@ describe('OutputCapture (cutting command output out of the mirrored session)', (
     expect(sent).toEqual([[1, 'hello\nworld']]);
   });
 
+  describe('running(): what a command still running shows (for clipcmd mcp)', () => {
+    it('is the screen as the terminal shows it: progress frames and cursor jumps resolved', async () => {
+      expect(capture.running()).toBeUndefined();
+      await feed(capture, `PS> npm run dev\r\n${mark('start', 4)}ready\r\nbuilding 10%\rbuilding 60%\rbuilding 100%`);
+      expect(capture.running()).toEqual({ seq: 4, text: 'ready\nbuilding 100%' });
+      // A partial repaint at an absolute position, as Windows' pseudo-console sends it
+      await feed(capture, '\x1b[3;10H55%\x1b[K');
+      expect(capture.running()).toEqual({ seq: 4, text: 'ready\nbuilding 55%' });
+      await feed(capture, `\r\n${mark('end', 4)}`);
+      expect(capture.running()).toBeUndefined(); // finished: its output goes to the daemon as before
+      await waitFor(() => sent.length === 1, 2000); // no button line: sent once the wait is over
+      expect(sent).toEqual([[4, 'ready\nbuilding 55%']]);
+    });
+
+    it('keeps what is left when the start scrolled out of the scrollback', async () => {
+      await feed(capture, `$ seq 3000\r\n${mark('start', 2)}`);
+      await feed(capture, Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join('\r\n'));
+      const { seq, text } = capture.running()!;
+      expect(seq).toBe(2);
+      expect(text.split('\n').at(-1)).toBe('line 3000');
+      expect(text.split('\n').length).toBeGreaterThan(900); // the 1000-line scrollback, not just the screen
+    });
+
+    it('has nothing while a full-screen app holds the alternate screen', async () => {
+      await feed(capture, `\x1b[?1049h${mark('start', 5)}vim screen`);
+      expect(capture.running()).toBeUndefined();
+    });
+  });
+
   it('handles markers that overtook the text (Windows pseudo-console reordering)', async () => {
     // Both markers arrive before the command echo and output are drawn
     await feed(capture, `PS> ${mark('start', 3)}${mark('end', 3)}`);
@@ -212,6 +241,7 @@ describe('clipcmd shell (PTY wrapper)', () => {
       sendOutput: (sid, seq, text) => sent.push([sid, seq, text]),
       ensureDaemon: vi.fn(async () => undefined),
       takeMessage: () => undefined,
+      answerRunningOutput: () => undefined,
       inboxPollMs: 10,
       onHangup: () => () => undefined,
       ...overrides,

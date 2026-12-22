@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { agentOf, formatForAgent, shortenOutput } from '../agents';
+import { agentOf, formatForAgent, plainText, shortenOutput } from '../agents';
 import { deliver, inboxFile, INBOX_MAX_AGE_MS, take } from '../agentInbox';
 import { SECRET_MASK } from '../redact';
 
@@ -81,6 +81,12 @@ describe('formatForAgent', () => {
     expect(hiddenText.text).toContain(`export TOKEN=${SECRET_MASK}`);
     expect(hiddenText.text).toContain(`key ${SECRET_MASK}`);
     expect(formatForAgent(record, { hideSecrets: false }).text).toContain('abcdef123');
+  });
+});
+
+describe('plainText', () => {
+  it('collapses runs of the same line and of blank lines', () => {
+    expect(plainText('a\nw\nw\nw\nw\n\n\n\nb\nx\nx')).toBe('a\nw\n… the line above repeats 3 more times …\n\nb\nx\nx');
   });
 });
 

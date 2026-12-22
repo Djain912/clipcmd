@@ -110,6 +110,27 @@ describe('FileTailCapture', () => {
     expect(await capture.endCapture('b')).toBe('first late');
   });
 
+  it('peekCapture reads a running block so far without ending it; truncated, oversized and missing files too', async () => {
+    const small = new FileTailCapture({ sessionsDir: () => dir, settleMs: 5, maxWaitMs: 50, maxBytes: 8 });
+    fs.writeFileSync(file('s1'), 'prompt> ');
+    capture.startCapture('b1', 's1');
+    small.startCapture('b1', 's1');
+    expect(capture.peekCapture('b1')).toBe('');
+    fs.appendFileSync(file('s1'), 'one\ntwo\n');
+    expect(capture.peekCapture('b1')).toBe('one\ntwo\n');
+    expect(capture.peekCapture('b1')).toBe('one\ntwo\n'); // peeking does not consume
+    fs.appendFileSync(file('s1'), 'three\n');
+    expect(small.peekCapture('b1')).toBe('o\nthree\n'); // only the newest maxBytes
+    fs.writeFileSync(file('s1'), 'new'); // truncated (cleared) mid-command: read it all
+    expect(capture.peekCapture('b1')).toBe('new');
+    fs.rmSync(file('s1'));
+    expect(capture.peekCapture('b1')).toBe('');
+    expect(capture.peekCapture('never-started')).toBe('');
+    fs.writeFileSync(file('s1'), 'prompt> one\n');
+    expect(await capture.endCapture('b1')).toBe('one\n'); // ending still works after peeks
+    expect(capture.peekCapture('b1')).toBe('');
+  });
+
   it('rejects path-traversal session ids', () => {
     expect(() => capture.startCapture('b', '../../evil')).toThrow(/Invalid session id/);
   });

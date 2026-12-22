@@ -2,6 +2,12 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **AI agents read long and running output cheaply.** `clipcmd mcp` has a new tool, `search_output`: the lines matching a pattern, numbered, with the lines around them, in one command or the recent ones. `get_command_output` reads any part of the output by line (`start_line`, `max_lines`; `-50` for the last 50 lines), and also reads commands still running in `clipcmd shell` (dev servers, watchers), so an agent can follow just the new lines. Long output is now shortened at 10,000 characters by default (was 20,000), with a note on how to read the rest.
+- The output of a command still running is read off `clipcmd shell`'s terminal emulator, so agents see what the screen shows: a progress bar or spinner as its current frame, not every frame. A `clipcmd shell` started before this version does not answer: after a second the agent gets the raw output instead (open a new terminal after upgrading).
+- Output for AI agents (`[→ AI]` and `clipcmd mcp`): runs of the same line become one line and a count (a line printed 300 times costs 60 tokens instead of 1,500).
+
 ## 0.1.2 — 2026-12-21
 
 - **The daemon starts again after a shutdown or reboot.** If the computer shut down while the daemon was running, its lock and port files could name a process number that another process got afterwards, so every start gave up with "Another daemon is already running" and `clipcmd status` said "alive but not responding". Now a daemon that does not answer on its port no longer holds the lock once it is past startup (this also covers Windows Fast Startup, which keeps the boot time), and a process number recorded before the last boot is ignored.

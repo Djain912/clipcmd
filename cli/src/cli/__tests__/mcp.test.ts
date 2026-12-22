@@ -16,7 +16,8 @@ function fakeHistory(history: History) {
     let commands = history.commands;
     if (q.get('id')) commands = commands.filter((c) => c.id === q.get('id'));
     if (q.get('failed') === '1') commands = commands.filter((c) => c.exitCode !== null && c.exitCode !== 0);
-    return { commands: commands.slice(0, Number(q.get('limit') ?? 20)), running: history.running };
+    const running = q.get('id') ? history.running.filter((r) => r.id === q.get('id')) : history.running.map(({ output: _, ...r }) => r);
+    return { commands: commands.slice(0, Number(q.get('limit') ?? 20)), running };
   };
   return { source, queries };
 }
@@ -61,11 +62,11 @@ describe('clipcmd mcp (protocol)', () => {
     expect(await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
   });
 
-  it('lists three read-only tools', async () => {
+  it('lists four read-only tools', async () => {
     const list = (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
       result: { tools: Array<{ name: string; inputSchema: object; annotations: { readOnlyHint: boolean } }> };
     };
-    expect(list.result.tools.map((t) => t.name)).toEqual(['list_recent_commands', 'get_command_output', 'get_last_failure']);
+    expect(list.result.tools.map((t) => t.name)).toEqual(['list_recent_commands', 'get_command_output', 'get_last_failure', 'search_output']);
     expect(list.result.tools.every((t) => t.annotations.readOnlyHint && 'type' in t.inputSchema)).toBe(true);
   });
 
@@ -111,7 +112,7 @@ describe('clipcmd mcp (protocol)', () => {
     expect(isError).toBeUndefined();
     expect(content[0].text).toBe(
       'The user ran this in /p/app and it failed with exit code 1:\n\n```\n$ npm test\nFAIL x.test.ts\nGITHUB_TOKEN=[REDACTED]\n```\n' +
-        '\nFinished 2 min ago (command id c2). clipcmd hid 1 secret as [REDACTED].'
+        '\nFinished 2 min ago (command id c2). clipcmd hid 1 secret as [REDACTED]. The output has 2 lines.'
     );
     expect((await call(handle, 'get_last_failure', { folder: '/q' })).content[0].text).toContain('$ make\nerror');
     expect((await call(handle, 'get_last_failure', { folder: '/none' })).content[0].text).toBe(
@@ -145,6 +146,176 @@ describe('clipcmd mcp (protocol)', () => {
   });
 });
 
+describe('clipcmd mcp: running commands, parts of long output, search', () => {
+  const LOG = Array.from({ length: 500 }, (_, i) => (i === 249 ? 'Error: boom at x.ts:3' : `test ${i + 1} passed`)).join('\n');
+  const { source } = fakeHistory({
+    commands: [
+      { id: 'big', command: 'npm test', pwd: '/p', exitCode: 1, finishedAt: NOW - 60_000, terminal: null, outputChars: LOG.length, output: LOG },
+      { id: 'env', command: 'env', pwd: '/p', exitCode: 0, finishedAt: NOW - 90_000, terminal: null, outputChars: 40, output: 'PATH=/bin\nGITHUB_TOKEN=abcdef123456\n' },
+    ],
+    running: [
+      { id: 'dev', command: 'npm run dev', pwd: '/p', startedAt: NOW - 300_000, agent: null, output: 'ready on 3000\nGET / 500\nError: db down\n' },
+      { id: 'cl', command: 'claude', pwd: '/p', startedAt: NOW - 60_000, agent: 'claude', output: 'Error: agent screen' },
+    ],
+  });
+  const handle = createMcpServer({ history: source, version: '1', now: () => NOW, hideSecrets: () => true });
+  const read = async (name: string, args: object = {}) => (await call(handle, name, args)).content[0].text;
+
+  it('lists a running command with an id and reads what it printed so far', async () => {
+    expect(await read('list_recent_commands')).toContain(
+      'Still running:\n- dev | running | since 5 min ago | /p\n  $ npm run dev\n- claude (AI agent) since 1 min ago | /p\n  $ claude'
+    );
+    const dev = await read('get_command_output', { id: 'dev' });
+    expect(dev).toContain('The user ran this in /p and it is still running:');
+    expect(dev).toContain('$ npm run dev\nready on 3000\nGET / 500\nError: db down\n');
+    expect(dev).toContain('Started 5 min ago (command id dev). The output has 3 lines. start_line 4 reads only what it prints next.');
+    expect(await read('get_command_output', { id: 'dev', start_line: 4 })).toContain('The output has 3 lines: nothing from line 4 on yet.');
+    expect(await call(handle, 'get_command_output', { id: 'cl' })).toMatchObject({ isError: true });
+  });
+
+  it('reads any part of long output by line, and says when output was shortened', async () => {
+    expect(await read('get_command_output', { id: 'big', max_chars: 2000 })).toContain(
+      'The output has 500 lines. It was shortened to its start and end: search_output, or start_line and max_lines, read the rest.'
+    );
+    const last = await read('get_command_output', { id: 'big', start_line: -3 });
+    expect(last).toContain('Lines 498-500 of 500:\n```\ntest 498 passed\ntest 499 passed\ntest 500 passed\n```');
+    expect(last).not.toContain('Next:');
+    const part = await read('get_command_output', { id: 'big', start_line: 249, max_lines: 3 });
+    expect(part).toBe(
+      '$ npm test\nIn /p; it ended with exit 1. Finished 1 min ago (command id big).\n' +
+        'Lines 249-251 of 500:\n```\ntest 249 passed\nError: boom at x.ts:3\ntest 251 passed\n```\nNext: start_line 252.'
+    );
+    // max_chars bounds the lines too
+    expect(await read('get_command_output', { id: 'big', start_line: 1, max_lines: 5000, max_chars: 1000 })).toContain('Lines 1-67 of 500:');
+  });
+
+  it('search_output finds matching lines with their neighbours, in running and recent commands', async () => {
+    expect(await read('search_output', { pattern: 'error' })).toBe(
+      '2 matching lines for /error/i in 2 of the 3 most recent commands (line number, ":" for a match, "-" around it).\n```\n' +
+        '$ npm run dev  (id dev | running | since 5 min ago | /p)\n  1- ready on 3000\n  2- GET / 500\n  3: Error: db down\n\n' +
+        '$ npm test  (id big | exit 1 | 1 min ago | /p)\n  248- test 248 passed\n  249- test 249 passed\n  250: Error: boom at x.ts:3\n' +
+        '  251- test 251 passed\n  252- test 252 passed\n```'
+    );
+    const two = await read('search_output', { pattern: 'test 1\\d\\d passed', id: 'big', context: 0, max_matches: 2 });
+    expect(two).toContain('100 matching lines for /test 1\\d\\d passed/i in 1 of that command');
+    expect(two).toContain('The first 2 are shown');
+    expect(two).toContain('  100: test 100 passed\n  101: test 101 passed\n```');
+    expect(await read('search_output', { pattern: 'nothing like this', id: 'big' })).toBe(
+      'No line matches /nothing like this/i in the output of that command.'
+    );
+    expect(await read('search_output', { pattern: '([', id: 'big' })).toContain('No line matches'); // plain text when not a regex
+    const token = await read('search_output', { pattern: 'token', id: 'env', context: 0 });
+    expect(token).toContain('  2: GITHUB_TOKEN=[REDACTED]');
+    expect(token).not.toContain('abcdef123456');
+    expect(await call(handle, 'search_output', {})).toMatchObject({ isError: true });
+  });
+});
+
+describe('clipcmd mcp: edge cases', () => {
+  const PEM = '-----BEGIN RSA PRIVATE KEY-----\n' + 'MIIEow'.repeat(10) + '\n'.repeat(1) + 'AAAA\n'.repeat(5) + '-----END RSA PRIVATE KEY-----';
+  const entry = (id: string, output: string, extra: object = {}) => ({
+    id, command: `cmd-${id}`, pwd: '/p', exitCode: 1, finishedAt: NOW - 1000, terminal: null, outputChars: output.length, output, ...extra,
+  });
+  const { source } = fakeHistory({
+    commands: [
+      entry('min', `start ${'a'.repeat(20000)}needle${'b'.repeat(30000)}\nnext line`),
+      entry('pem', `before\n${PEM}\nafter key\nlast`),
+      entry('empty', ''),
+      entry('blank', '   \n\n  \n'),
+      entry('adj', 'top\nerr one\nerr two\nmid1\nmid2\nmid3\nmid4\nmid5\nerr three\nbottom'),
+      entry('rep', `${'waiting for db...\n'.repeat(300)}connected\nError: pool closed`),
+      entry('uni', 'héllo ✓\n漢字 ERROR 🚀\n[x] bracket'),
+    ],
+    running: [
+      { id: 'vsc', command: 'npm run watch', pwd: '/p', startedAt: NOW - 1000, agent: null, output: '' },
+      { command: 'old-daemon-dev', pwd: '/p', startedAt: NOW - 1000, agent: null },
+    ],
+  });
+  const handle = createMcpServer({ history: source, version: '1', now: () => NOW, hideSecrets: () => true });
+  const read = async (name: string, args: object = {}) => (await call(handle, name, args)).content[0].text;
+
+  it('one huge line (minified code) stays within max_chars, in line reads and in search', async () => {
+    const part = await read('get_command_output', { id: 'min', start_line: 1, max_lines: 1, max_chars: 1000 });
+    expect(part.length).toBeLessThan(1400);
+    expect(part).toContain('… (49012 more characters on this line)');
+    const found = await read('search_output', { pattern: 'next', id: 'min', context: 1 });
+    expect(found).toContain(`  1- start ${'a'.repeat(494)}…\n  2: next line`);
+  });
+
+  it('search and line reads number the same lines, even where a private key was hidden', async () => {
+    const found = await read('search_output', { pattern: 'after key', id: 'pem', context: 0 });
+    const line = Number(/ {2}(\d+): after key/.exec(found)![1]);
+    expect(await read('get_command_output', { id: 'pem', start_line: line, max_lines: 1 })).toContain(`Lines ${line}-${line} of`);
+    expect(await read('get_command_output', { id: 'pem', start_line: line, max_lines: 1 })).toContain('\nafter key\n');
+    expect(await read('get_command_output', { id: 'pem' })).not.toContain('MIIEow');
+    expect(await read('search_output', { pattern: 'MIIEow', id: 'pem' })).toContain('No line matches');
+  });
+
+  it('repeated lines count once, and line numbers follow what the agent sees', async () => {
+    const full = await read('get_command_output', { id: 'rep' });
+    expect(full).toContain('waiting for db...\n… the line above repeats 299 more times …\nconnected\nError: pool closed');
+    expect(full).toContain('The output has 4 lines.');
+    expect(await read('search_output', { pattern: 'pool', id: 'rep', context: 0 })).toContain('  4: Error: pool closed');
+  });
+
+  it('neighbouring matches share their context; distant ones are split with --', async () => {
+    const found = await read('search_output', { pattern: 'err', id: 'adj', context: 1 });
+    expect(found).toContain(
+      '  1- top\n  2: err one\n  3: err two\n  4- mid1\n  --\n  8- mid5\n  9: err three\n  10- bottom'
+    );
+    // Context stops at the first and the last line
+    expect(await read('search_output', { pattern: 'top|bottom', id: 'adj', context: 5 })).toContain('  1: top\n  2- err one');
+  });
+
+  it('matches ignoring case, in Unicode, and takes an invalid regex as plain text', async () => {
+    expect(await read('search_output', { pattern: 'error', id: 'uni', context: 0 })).toContain('  2: 漢字 ERROR 🚀');
+    expect(await read('search_output', { pattern: '✓', id: 'uni', context: 0 })).toContain('  1: héllo ✓');
+    expect(await read('search_output', { pattern: '[x', id: 'uni', context: 0 })).toContain('  3: [x] bracket');
+  });
+
+  it('takes numbers sent as strings, clamps out-of-range ones, and starts a far negative start_line at line 1', async () => {
+    expect(await read('get_command_output', { id: 'adj', start_line: '-2', max_lines: '1' })).toContain('Lines 9-9 of 10:\n```\nerr three');
+    expect(await read('get_command_output', { id: 'adj', start_line: -10000, max_lines: 2 })).toContain('Lines 1-2 of 10');
+    expect(await read('get_command_output', { id: 'adj', start_line: 2, max_lines: 0 })).toContain('Lines 2-2 of 10');
+    expect(await read('get_command_output', { id: 'adj', start_line: 0, max_lines: 99999 })).toContain('Lines 1-10 of 10');
+    expect(await read('get_command_output', { id: 'adj', start_line: 'abc' })).toContain('The output has 10 lines.'); // ignored
+  });
+
+  it('past the end, and for commands that printed nothing, says so instead of returning nothing', async () => {
+    expect(await read('get_command_output', { id: 'adj', start_line: 11 })).toContain('The output has 10 lines: nothing from line 11 on.');
+    for (const id of ['empty', 'blank']) {
+      expect(await read('get_command_output', { id })).toContain('clipcmd shell');
+      expect(await read('get_command_output', { id, start_line: 1 })).toContain('clipcmd shell');
+      expect(await read('search_output', { pattern: '.', id })).toContain('No line matches');
+    }
+    expect(await read('get_command_output', { id: 'vsc' })).toContain('VS Code sends it then');
+  });
+
+  it('works with a daemon from before 0.1.3 (running commands without ids)', async () => {
+    expect(await read('list_recent_commands')).toContain('- running since 1s ago | /p\n  $ old-daemon-dev');
+    expect(await read('search_output', { pattern: 'pool' })).toContain('Error: pool closed');
+  });
+
+  it('rejects bad input clearly', async () => {
+    for (const args of [{ pattern: '' }, { pattern: 42 }, { pattern: 'x', id: '../etc' }, { pattern: 'x', id: 'gone' }]) {
+      expect(await call(handle, 'search_output', args)).toMatchObject({ isError: true });
+    }
+    expect(await call(handle, 'get_command_output', { id: 'x'.repeat(65) })).toMatchObject({ isError: true });
+  });
+
+  it('an empty history answers plainly', async () => {
+    const none = createMcpServer({ history: fakeHistory({ commands: [], running: [] }).source, version: '1', now: () => NOW });
+    expect((await call(none, 'search_output', { pattern: 'x' })).content[0].text).toBe("No commands in clipcmd's history yet.");
+    expect((await call(none, 'get_command_output')).content[0].text).toBe("No commands in clipcmd's history yet.");
+    expect((await call(none, 'list_recent_commands')).content[0].text).toBe("No commands in clipcmd's history yet.");
+  });
+
+  it('shows secrets when hiding is turned off', async () => {
+    const open = createMcpServer({ history: source, version: '1', now: () => NOW, hideSecrets: () => false });
+    expect((await call(open, 'search_output', { pattern: 'MIIEow', id: 'pem', context: 0 })).content[0].text).toContain('  3: MIIEow');
+  });
+});
+
 describe('clipcmd mcp (over stdio, with a daemon)', () => {
   let dir: string;
   let d: TestDaemon;
@@ -166,6 +337,11 @@ describe('clipcmd mcp (over stdio, with a daemon)', () => {
   it('serves the daemon’s history to an MCP client', async () => {
     await request(d.port, `/start?${qs({ cmd: 'npm run build', pwd: '/proj', sid: 's' })}`);
     await request(d.port, '/end?exitCode=1&sid=s');
+    // A dev server still running inside `clipcmd shell` (it writes the session's capture file)
+    fs.mkdirSync(d.sessionsDir, { recursive: true });
+    fs.writeFileSync(path.join(d.sessionsDir, 'w.log'), '');
+    await request(d.port, `/start?${qs({ cmd: 'npm run dev', pwd: '/proj', sid: 'w' })}`);
+    fs.appendFileSync(path.join(d.sessionsDir, 'w.log'), 'ready\r\nError: db down\r\n');
     expect((await request(d.port, '/history')).status).toBe(403);
     const saved = process.env.CLIPCMD_CONFIG_DIR;
     process.env.CLIPCMD_CONFIG_DIR = configDir;
@@ -182,6 +358,7 @@ describe('clipcmd mcp (over stdio, with a daemon)', () => {
     send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_last_failure', arguments: {} } });
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_output', arguments: { pattern: 'db down' } } });
     child.stdin.write('{oops\n');
     child.stdin.end();
     const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
@@ -190,10 +367,13 @@ describe('clipcmd mcp (over stdio, with a daemon)', () => {
     // One JSON message per line; replies may come in any order
     const messages = out.trim().split('\n').map((line) => JSON.parse(line));
     const byId = (id: number | null) => messages.find((m) => m.id === id);
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(4);
     expect(byId(1)).toMatchObject({ result: { serverInfo: { name: 'clipcmd' } } });
     expect(byId(2).result.content[0].text).toContain('The user ran this in /proj and it failed with exit code 1');
     expect(byId(2).result.content[0].text).toContain('$ npm run build');
+    expect(byId(3).result.content[0].text).toContain('$ npm run dev  (id ');
+    expect(byId(3).result.content[0].text).toContain('| running | since ');
+    expect(byId(3).result.content[0].text).toContain('  1- ready\n  2: Error: db down');
     expect(byId(null)).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
   });
 });

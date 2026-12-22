@@ -12,7 +12,7 @@
 import * as readline from 'node:readline';
 import { ConfigManager } from '../../config/config';
 import { readHistoryKey, readPortFile } from '../../config/portFile';
-import { formatForAgent } from '../../shared/agents';
+import { fenceFor, formatForAgent, plainText } from '../../shared/agents';
 import { redactSecrets } from '../../shared/redact';
 import { httpGet } from '../../shared/daemonClient';
 
@@ -31,10 +31,13 @@ interface HistoryCommand {
 }
 
 interface RunningCommand {
+  /** Missing from daemons before clipcmd 0.1.3 */
+  id?: string;
   command: string;
   pwd: string;
   startedAt: number;
   agent: string | null;
+  output?: string;
 }
 
 export interface History {
@@ -70,70 +73,106 @@ const NO_OUTPUT_HINT =
   'Output is only captured in terminals running inside `clipcmd shell` (the default for PowerShell, bash, zsh ' +
   'and fish when clipcmd is set up) and in VS Code with the clipcmd extension.';
 
+const RUNNING_NO_OUTPUT_HINT =
+  'Nothing printed yet, or it runs where output only arrives when it finishes (VS Code sends it then; ' +
+  'terminals inside `clipcmd shell` show it while it runs).';
+
+const ID_ARG = { type: 'string', description: 'From list_recent_commands.' };
+const MAX_CHARS_ARG = { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Default 10000.' };
+const FOLDER_ARG = { type: 'string', description: 'Only commands run in this folder or below.' };
+const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
+
 const TOOLS = [
   {
     name: 'list_recent_commands',
     title: 'List recent terminal commands',
     description:
-      "Lists the commands the user recently ran in their terminals, newest first, with each one's exit code, " +
-      'folder, when it finished and how much it printed. Use it to find the command the user means ' +
-      '("the build that just failed"), then get_command_output for its output.',
+      "The user's recent terminal commands, newest first: id, exit code, age, folder, output size; then the ones " +
+      'still running (dev servers, watchers). Find the command the user means, then read it with ' +
+      'get_command_output or search_output.',
     inputSchema: {
       type: 'object',
       properties: {
-        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'How many commands (default 20).' },
-        failed_only: { type: 'boolean', description: 'Only commands that failed (non-zero exit code).' },
-        folder: { type: 'string', description: 'Only commands run in this folder or below it.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 20.' },
+        failed_only: { type: 'boolean', description: 'Only failed commands.' },
+        folder: FOLDER_ARG,
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: READ_ONLY,
   },
   {
     name: 'get_command_output',
-    title: 'Get a terminal command and its output',
+    title: 'Read a terminal command and its output',
     description:
-      'Returns a command the user ran in a terminal and everything it printed, with its folder and exit code. ' +
-      'Without an id, returns the most recent command that printed something.',
+      'A terminal command and what it printed (so far, if still running); no id: the newest with output. Long ' +
+      'output is cut to its start and end; start_line and max_lines read any part (start_line -50: the last 50 ' +
+      'lines; N+1 after reading N lines: only new output).',
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'A command id from list_recent_commands.' },
-        max_chars: {
-          type: 'integer',
-          minimum: 1000,
-          maximum: 1000000,
-          description: 'Longer output keeps its start and end (default 20000 characters).',
-        },
+        id: ID_ARG,
+        start_line: { type: 'integer', description: 'From 1; negative counts from the end.' },
+        max_lines: { type: 'integer', minimum: 1, maximum: 5000, description: 'Default 200.' },
+        max_chars: MAX_CHARS_ARG,
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: READ_ONLY,
   },
   {
     name: 'get_last_failure',
     title: 'Get the last failed terminal command',
+    description: 'The user\'s most recent failed terminal command and its output, for "fix this error" or "why did that fail".',
+    inputSchema: {
+      type: 'object',
+      properties: { folder: FOLDER_ARG, max_chars: MAX_CHARS_ARG },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: 'search_output',
+    title: 'Search terminal output',
     description:
-      'Returns the most recent command that failed (non-zero exit code) in the user\'s terminals, with its output. ' +
-      'Use it when the user says something like "fix this error" or "why did that fail".',
+      'Numbered lines matching a pattern in terminal output, with the lines around them: in one command (id), or ' +
+      'the 10 newest and the running ones. Cheaper than reading long logs, e.g. "error|fail|exception"; then ' +
+      'get_command_output with start_line reads around a match.',
     inputSchema: {
       type: 'object',
       properties: {
-        folder: { type: 'string', description: 'Only commands run in this folder or below it.' },
-        max_chars: { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Default 20000 characters.' },
+        pattern: { type: 'string', description: 'Regex, case-insensitive, or plain text.' },
+        id: ID_ARG,
+        context: { type: 'integer', minimum: 0, maximum: 20, description: 'Lines around each match (default 2).' },
+        max_matches: { type: 'integer', minimum: 1, maximum: 500, description: 'Default 50.' },
       },
+      required: ['pattern'],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: READ_ONLY,
   },
 ];
 
 const INSTRUCTIONS =
-  "clipcmd records the commands the user runs in their terminals and what they printed. When the user refers to a " +
-  'command, an error or output they saw in a terminal, use get_last_failure, get_command_output or ' +
-  'list_recent_commands instead of asking them to paste it.';
+  "The user's terminal commands and what they printed, including commands still running. When the user mentions " +
+  'a command, error or output from a terminal, read it here instead of asking them to paste it or running it again.';
 
 type Json = Record<string, unknown>;
+
+/** A finished or running command, as the tools show it. */
+interface Target {
+  id: string;
+  command: string;
+  pwd: string;
+  exitCode: number | null;
+  output: string;
+  running: boolean;
+  at: number;
+  agent?: string | null;
+}
+
+/** Lines this long are cut in search results (minified code, base64): the match is near their start most often. */
+const MAX_LINE_CHARS = 500;
 
 function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -166,8 +205,23 @@ function text(content: string, isError = false): Json {
   return { content: [{ type: 'text', text: content }], ...(isError ? { isError: true } : {}) };
 }
 
+/** A whole number argument; some clients send numbers as strings ("50"). */
+function numberArg(value: unknown): number | undefined {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? Math.trunc(n) : undefined;
+}
+
 function intArg(value: unknown, fallback: number, min: number, max: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback;
+  const n = numberArg(value);
+  return n === undefined ? fallback : Math.min(max, Math.max(min, n));
+}
+
+function finished(c: HistoryCommand): Target {
+  return { id: c.id, command: c.command, pwd: c.pwd, exitCode: c.exitCode, output: c.output ?? '', running: false, at: c.finishedAt };
+}
+
+function running(r: RunningCommand): Target {
+  return { id: r.id ?? '', command: r.command, pwd: r.pwd, exitCode: null, output: r.output ?? '', running: true, at: r.startedAt, agent: r.agent };
 }
 
 /**
@@ -183,15 +237,66 @@ export function createMcpServer(options: {
   const now = options.now ?? Date.now;
   const hideSecrets = options.hideSecrets ?? (() => ConfigManager.load().hideSecrets);
 
-  const describe = (c: HistoryCommand, maxChars: number): string => {
+  /** A finished or running command with its output, or undefined when it is not in the history. */
+  const lookup = async (id: string): Promise<Target | undefined> => {
+    const { commands, running: live } = await options.history(`id=${id}`);
+    return commands[0] ? finished(commands[0]) : live[0] ? running(live[0]) : undefined;
+  };
+
+  /** The output as the agent sees it, by line: plain text, secrets hidden. Search and line reads number these. */
+  const linesOf = (t: Target, hide: boolean): string[] => {
+    const out = plainText(t.output).replace(/\s+$/, '');
+    if (out === '') return [];
+    return (hide ? redactSecrets(out).text : out).split('\n');
+  };
+
+  const when = (t: Target) => `${t.running ? 'Started' : 'Finished'} ${ago(now() - t.at)} (command id ${t.id}).`;
+
+  const describe = (t: Target, maxChars: number): string => {
+    const hide = hideSecrets();
     const { text: body, hidden } = formatForAgent(
-      { command: c.command, pwd: c.pwd, exitCode: c.exitCode, output: c.output ?? '' },
-      { hideSecrets: hideSecrets(), maxOutputChars: maxChars, who: 'The user' }
+      { command: t.command, pwd: t.pwd, exitCode: t.exitCode, output: t.output },
+      { hideSecrets: hide, maxOutputChars: maxChars, who: 'The user', running: t.running }
     );
-    const notes = [`Finished ${ago(now() - c.finishedAt)} (command id ${c.id}).`];
+    const notes = [when(t)];
     if (hidden > 0) notes.push(`clipcmd hid ${hidden} secret${hidden === 1 ? '' : 's'} as [REDACTED].`);
-    if (!c.output) notes.push(NO_OUTPUT_HINT);
+    const lines = linesOf(t, hide);
+    if (lines.length === 0) {
+      notes.push(t.running ? RUNNING_NO_OUTPUT_HINT : NO_OUTPUT_HINT);
+    } else {
+      notes.push(`The output has ${lines.length} line${lines.length === 1 ? '' : 's'}.`);
+      if (lines.join('\n').length > maxChars) notes.push('It was shortened to its start and end: search_output, or start_line and max_lines, read the rest.');
+      if (t.running) notes.push(`start_line ${lines.length + 1} reads only what it prints next.`);
+    }
     return `${body}\n${notes.join(' ')}`;
+  };
+
+  /** Lines start_line.. of the output, at most maxLines and about maxChars. */
+  const describeLines = (t: Target, startLine: number, maxLines: number, maxChars: number): string => {
+    const hide = hideSecrets();
+    const lines = linesOf(t, hide);
+    const total = lines.length;
+    const from = startLine < 0 ? Math.max(1, total + startLine + 1) : Math.max(1, startLine);
+    const head = `$ ${hide ? redactSecrets(plainText(t.command)).text : plainText(t.command)}\nIn ${t.pwd}; it ${
+      t.running ? 'is still running' : status(t.exitCode) === 'ok' ? 'succeeded' : `ended with ${status(t.exitCode)}`
+    }. ${when(t)}`;
+    if (total === 0) return `${head}\n${t.running ? RUNNING_NO_OUTPUT_HINT : NO_OUTPUT_HINT}`;
+    if (from > total) {
+      return `${head}\nThe output has ${total} line${total === 1 ? '' : 's'}: nothing from line ${from} on${t.running ? ' yet' : ''}.`;
+    }
+    const shown: string[] = [];
+    let chars = 0;
+    for (const line of lines.slice(from - 1, from - 1 + maxLines)) {
+      if (shown.length > 0 && chars + line.length + 1 > maxChars) break;
+      // One line longer than everything allowed (minified code, base64): its start
+      shown.push(line.length > maxChars ? `${line.slice(0, maxChars)}… (${line.length - maxChars} more characters on this line)` : line);
+      chars += line.length + 1;
+    }
+    const to = from + shown.length - 1;
+    const body = shown.join('\n');
+    const fence = fenceFor(body);
+    const next = to < total ? ` Next: start_line ${to + 1}.` : t.running ? ` start_line ${to + 1} reads what it prints next.` : '';
+    return `${head}\nLines ${from}-${to} of ${total}:\n${fence}\n${body}\n${fence}\n${next.trim()}`.trimEnd();
   };
 
   const tools: Record<string, (args: Json) => Promise<Json>> = {
@@ -203,14 +308,18 @@ export function createMcpServer(options: {
       const folder = typeof args.folder === 'string' ? args.folder : undefined;
       const failed = args.failed_only === true ? '&failed=1' : '';
       // Ask for more when filtering by folder here
-      const { commands, running } = await options.history(`limit=${folder ? 1000 : limit}${failed}`);
+      const { commands, running: live } = await options.history(`limit=${folder ? 1000 : limit}${failed}`);
       const shown = commands.filter((c) => inFolder(c.pwd, folder)).slice(0, limit);
       const lines = shown.map(
         (c) => `- ${c.id} | ${status(c.exitCode)} | ${ago(now() - c.finishedAt)} | ${c.pwd} | ${size(c.outputChars)}\n  $ ${cmd(c.command)}`
       );
-      const runningLines = running
+      const runningLines = live
         .filter((r) => inFolder(r.pwd, folder))
-        .map((r) => `- ${r.agent ? `${r.agent} (AI agent)` : 'running'} since ${ago(now() - r.startedAt)} | ${r.pwd}\n  $ ${cmd(r.command)}`);
+        .map((r) =>
+          r.agent || !r.id
+            ? `- ${r.agent ? `${r.agent} (AI agent)` : 'running'} since ${ago(now() - r.startedAt)} | ${r.pwd}\n  $ ${cmd(r.command)}`
+            : `- ${r.id} | running | since ${ago(now() - r.startedAt)} | ${r.pwd}\n  $ ${cmd(r.command)}`
+        );
       if (lines.length === 0 && runningLines.length === 0) {
         return text(`No ${failed ? 'failed commands' : 'commands'} in clipcmd's history yet${folder ? ` for ${folder}` : ''}.`);
       }
@@ -220,29 +329,94 @@ export function createMcpServer(options: {
     },
 
     async get_command_output(args) {
-      const maxChars = intArg(args.max_chars, 20000, 1000, 1000000);
-      let command: HistoryCommand | undefined;
+      const maxChars = intArg(args.max_chars, 10000, 1000, 1000000);
+      let target: Target | undefined;
       if (typeof args.id === 'string' && args.id !== '') {
         if (!/^[A-Za-z0-9-]{1,64}$/.test(args.id)) return text('Invalid command id.', true);
-        command = (await options.history(`id=${args.id}`)).commands[0];
-        if (!command) return text(`No command with id ${args.id} in clipcmd's history (it keeps the most recent ones).`, true);
+        target = await lookup(args.id);
+        if (!target) return text(`No command with id ${args.id} in clipcmd's history (it keeps the most recent ones).`, true);
       } else {
         const { commands } = await options.history('limit=1000');
         const latest = commands.find((c) => c.outputChars > 0) ?? commands[0];
         if (!latest) return text("No commands in clipcmd's history yet.");
-        command = (await options.history(`id=${latest.id}`)).commands[0] ?? latest;
+        target = (await lookup(latest.id)) ?? finished(latest);
       }
-      return text(describe(command, maxChars));
+      if (target.agent) return text(`That is an AI agent (${target.agent}) running in a terminal; clipcmd does not read its screen.`, true);
+      const start = numberArg(args.start_line);
+      if (start !== undefined || numberArg(args.max_lines) !== undefined) {
+        return text(describeLines(target, start || 1, intArg(args.max_lines, 200, 1, 5000), maxChars));
+      }
+      return text(describe(target, maxChars));
     },
 
     async get_last_failure(args) {
-      const maxChars = intArg(args.max_chars, 20000, 1000, 1000000);
+      const maxChars = intArg(args.max_chars, 10000, 1000, 1000000);
       const folder = typeof args.folder === 'string' ? args.folder : undefined;
       const { commands } = await options.history('failed=1&limit=1000');
       const latest = commands.find((c) => inFolder(c.pwd, folder));
       if (!latest) return text(`No failed commands in clipcmd's history${folder ? ` for ${folder}` : ''}.`);
-      const command = (await options.history(`id=${latest.id}`)).commands[0] ?? latest;
-      return text(describe(command, maxChars));
+      return text(describe((await lookup(latest.id)) ?? finished(latest), maxChars));
+    },
+
+    async search_output(args) {
+      if (typeof args.pattern !== 'string' || args.pattern === '') return text('pattern is required.', true);
+      let pattern: RegExp;
+      try {
+        pattern = new RegExp(args.pattern, 'i');
+      } catch {
+        pattern = new RegExp(args.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); // not a valid regex: plain text
+      }
+      const context = intArg(args.context, 2, 0, 20);
+      const maxMatches = intArg(args.max_matches, 50, 1, 500);
+      let targets: Target[];
+      if (typeof args.id === 'string' && args.id !== '') {
+        if (!/^[A-Za-z0-9-]{1,64}$/.test(args.id)) return text('Invalid command id.', true);
+        const target = await lookup(args.id);
+        if (!target) return text(`No command with id ${args.id} in clipcmd's history (it keeps the most recent ones).`, true);
+        targets = [target];
+      } else {
+        const { commands, running: live } = await options.history('limit=10&output=1');
+        const liveTargets = await Promise.all(live.filter((r) => r.id && !r.agent).map((r) => lookup(r.id as string)));
+        targets = [...liveTargets.filter((t): t is Target => t !== undefined), ...commands.map(finished)];
+      }
+      targets = targets.filter((t) => !t.agent);
+
+      const hide = hideSecrets();
+      const sections: string[] = [];
+      let total = 0;
+      let shown = 0;
+      for (const t of targets) {
+        const lines = linesOf(t, hide);
+        const hits = lines.flatMap((line, i) => (pattern.test(line) ? [i] : []));
+        if (hits.length === 0) continue;
+        total += hits.length;
+        const used = hits.slice(0, maxMatches - shown);
+        if (used.length === 0) continue;
+        shown += used.length;
+        const isHit = new Set(hits);
+        const command = hide ? redactSecrets(plainText(t.command)).text : plainText(t.command);
+        const out = [`$ ${command}  (id ${t.id} | ${t.running ? 'running' : status(t.exitCode)} | ${t.running ? 'since ' : ''}${ago(now() - t.at)} | ${t.pwd})`];
+        let last = -1;
+        for (const hit of used) {
+          const from = Math.max(hit - context, last + 1);
+          if (last >= 0 && from > last + 1) out.push('  --');
+          for (let i = from; i <= Math.min(hit + context, lines.length - 1); i++) {
+            const line = lines[i].length > MAX_LINE_CHARS ? `${lines[i].slice(0, MAX_LINE_CHARS)}…` : lines[i];
+            out.push(`  ${i + 1}${isHit.has(i) ? ':' : '-'} ${line}`);
+            last = i;
+          }
+        }
+        sections.push(out.join('\n'));
+      }
+      if (targets.length === 0) return text("No commands in clipcmd's history yet.");
+      const where = targets.length === 1 ? 'that command' : `the ${targets.length} most recent commands`;
+      if (total === 0) return text(`No line matches /${pattern.source}/i in the output of ${where}.`);
+      const more = total > shown ? ` The first ${shown} are shown: narrow the pattern, pass an id, or raise max_matches.` : '';
+      const fence = fenceFor(sections.join('\n'));
+      return text(
+        `${total} matching line${total === 1 ? '' : 's'} for /${pattern.source}/i in ${sections.length} of ${where} ` +
+          `(line number, ":" for a match, "-" around it).${more}\n${fence}\n${sections.join('\n\n')}\n${fence}`
+      );
     },
   };
 

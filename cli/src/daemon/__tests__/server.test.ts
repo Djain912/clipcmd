@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { answerRunningOutput } from '../../shared/agentInbox';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import * as path from 'node:path';
@@ -1115,7 +1116,7 @@ describe('the [→ AI] button, /send and /history', () => {
         outputChars: 4,
       });
       expect(running).toEqual([
-        { command: 'claude', pwd: '/home/u/proj', startedAt: now, session: 'b', terminal: 'wt', agent: 'claude' },
+        { id: expect.any(String), command: 'claude', pwd: '/home/u/proj', startedAt: now, session: 'b', terminal: 'wt', agent: 'claude' },
       ]);
     });
 
@@ -1130,6 +1131,41 @@ describe('the [→ AI] button, /send and /history', () => {
       expect(await running()).toEqual(['exit-code-checker']);
       // An `exit` that did not end the shell (bash: "There are stopped jobs") shows no buttons
       expect(await get('/end?exitCode=1&sid=e1')).toMatchObject({ status: 200, body: '' });
+    });
+
+    it('gives the output so far of a command still running in clipcmd shell', async () => {
+      wrap('w');
+      fs.appendFileSync(path.join(d.sessionsDir, 'w.log'), 'earlier prompt\n');
+      await start('npm run dev', 'w');
+      fs.appendFileSync(path.join(d.sessionsDir, 'w.log'), 'listening on 3000\n');
+      const [server] = JSON.parse((await get('/history')).body).running;
+      expect(server.output).toBeUndefined(); // only for ?id=
+      const one = JSON.parse((await get(`/history?id=${server.id}`)).body);
+      expect(one).toMatchObject({ commands: [], running: [{ id: server.id, command: 'npm run dev', output: 'listening on 3000\n' }] });
+      fs.appendFileSync(path.join(d.sessionsDir, 'w.log'), 'GET / 200\n');
+      expect(JSON.parse((await get(`/history?id=${server.id}`)).body).running[0].output).toBe('listening on 3000\nGET / 200\n');
+    });
+
+    it('asks the session’s clipcmd shell for the screen, and falls back to the raw bytes when it does not answer', async () => {
+      wrap('w');
+      await start('npm run build', 'w', { seq: '3' });
+      fs.appendFileSync(path.join(d.sessionsDir, 'w.log'), 'raw 10%\rraw 100%');
+      const [build] = JSON.parse((await get('/history')).body).running;
+      const output = async () => JSON.parse((await get(`/history?id=${build.id}`)).body).running[0].output;
+      // A wrapper from before clipcmd 0.1.3 never answers: the raw capture, after a second
+      expect(await output()).toBe('raw 10%\rraw 100%');
+      // A current wrapper answers with what its terminal shows
+      let seq = 3;
+      const wrapper = setInterval(() => answerRunningOutput(d.sessionsDir, 'w', () => ({ seq, text: 'raw 100%' })), 10);
+      try {
+        expect(await output()).toBe('raw 100%');
+        // It answers for another command (vim has the screen, or it just finished): nothing, not raw bytes
+        seq = 4;
+        expect(await output()).toBe('');
+      } finally {
+        clearInterval(wrapper);
+      }
+      expect(fs.readdirSync(d.sessionsDir).sort()).toEqual(['w.log']);
     });
 
     it('filters, limits, and includes output when asked', async () => {

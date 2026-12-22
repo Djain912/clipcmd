@@ -120,12 +120,28 @@ export interface AgentText {
 
 /** Removes terminal escape sequences (colors, cursor moves, links) and control characters. */
 export function plainText(text: string): string {
-  return text
+  const shown = text
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '') // OSC: titles, links
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') // CSI: colors, cursor
     .replace(/\x1b[@-_]/g, '')
     .replace(/\r\n/g, '\n')
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  return collapseRepeats(shown);
+}
+
+/** Runs of the same line become one line and a count; runs of blank lines become one. */
+function collapseRepeats(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; ) {
+    let end = i + 1;
+    while (end < lines.length && lines[end] === lines[i]) end++;
+    const count = end - i;
+    if (lines[i].trim() === '' || count < 3) out.push(...lines.slice(i, lines[i].trim() === '' ? i + 1 : end));
+    else out.push(lines[i], `… the line above repeats ${count - 1} more times …`);
+    i = end;
+  }
+  return out.join('\n');
 }
 
 /** Long output keeps its start (where the first error usually is) and its end. */
@@ -150,7 +166,7 @@ function outcome(exitCode: number | null): string {
 }
 
 /** A Markdown fence longer than any backtick run in the text. */
-function fenceFor(text: string): string {
+export function fenceFor(text: string): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   return '`'.repeat(longest + 1);
 }
@@ -167,6 +183,8 @@ export function formatForAgent(
     maxOutputChars?: number;
     /** 'I': pasted as the user's own message; 'The user': a tool result for the agent. */
     who?: 'I' | 'The user';
+    /** The command has not finished: its output so far. */
+    running?: boolean;
   } = {}
 ): AgentText {
   const hideSecrets = options.hideSecrets ?? true;
@@ -182,6 +200,6 @@ export function formatForAgent(
   const fence = fenceFor(body);
   const note = output === '' ? ' (no output was captured)' : '';
   const who = options.who ?? 'I';
-  const text = `${who} ran this in ${plainText(record.pwd)} and it ${outcome(record.exitCode)}${note}:\n\n${fence}\n${body}\n${fence}\n`;
+  const text = `${who} ran this in ${plainText(record.pwd)} and it ${options.running ? 'is still running' : outcome(record.exitCode)}${note}:\n\n${fence}\n${body}\n${fence}\n`;
   return { text, hidden };
 }
