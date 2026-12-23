@@ -26,9 +26,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="960" alt="clipcmd 0.1.0 in 35 seconds: one click on [→ AI] sends a failed build to an AI agent, then the copy buttons, Alt+Shift+C, the MCP server and clipcmd init">
+  <img src="docs/demo.gif" width="960" alt="clipcmd in 29 seconds: an AI agent reads 7,138 tokens of test log to find one failing line; then the copy buttons, Alt+Shift+C, [→ AI] sending the failure to Claude Code, the MCP server cutting it to 338 tokens with search_output, and clipcmd init for every agent and shell">
   <br>
-  <a href="https://github.com/Djain912/clipcmd/raw/main/docs/clipcmd-launch.mp4"><b>▶ Download the 35-second video with sound (MP4, 7.2 MB)</b></a>
+  <a href="https://github.com/Djain912/clipcmd/raw/main/docs/clipcmd-launch.mp4"><b>▶ Download the 29-second video with sound (MP4, 3.3 MB)</b></a>
 </p>
 
 <p align="center">

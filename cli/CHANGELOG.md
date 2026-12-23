@@ -2,6 +2,10 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- README: a new 29-second video: an agent reading 7,138 tokens of test log, the copy buttons, `[→ AI]`, and `search_output` finding the failure in 338 tokens.
+
 ## 0.1.3 — 2026-12-22
 
 - **AI agents read long and running output cheaply.** `clipcmd mcp` has a new tool, `search_output`: the lines matching a pattern, numbered, with the lines around them, in one command or the recent ones. `get_command_output` reads any part of the output by line (`start_line`, `max_lines`; `-50` for the last 50 lines), and also reads commands still running in `clipcmd shell` (dev servers, watchers), so an agent can follow just the new lines. Long output is now shortened at 10,000 characters by default (was 20,000), with a note on how to read the rest.

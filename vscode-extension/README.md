@@ -2,9 +2,9 @@
 
 Copy a terminal command's **output** — or the command and its output together — with one click, right in VS Code's terminal.
 
-![clipcmd 0.1.0 in 35 seconds: one click on [→ AI] sends a failed build to an AI agent, then the copy buttons, Alt+Shift+C, the MCP server and clipcmd init](https://raw.githubusercontent.com/Djain912/clipcmd/main/docs/demo.gif)
+![clipcmd in 29 seconds: an AI agent reads 7,138 tokens of test log to find one failing line; then the copy buttons, Alt+Shift+C, [→ AI] sending the failure to Claude Code, the MCP server cutting it to 338 tokens with search_output, and clipcmd init for every agent and shell](https://raw.githubusercontent.com/Djain912/clipcmd/main/docs/demo.gif)
 
-[**▶ Download the 35-second video with sound (MP4, 7.2 MB)**](https://github.com/Djain912/clipcmd/raw/main/docs/clipcmd-launch.mp4)
+[**▶ Download the 29-second video with sound (MP4, 3.3 MB)**](https://github.com/Djain912/clipcmd/raw/main/docs/clipcmd-launch.mp4)
 
 [![Step 1: install the clipcmd npm package](https://img.shields.io/badge/Step%201-Install%20the%20npm%20package-CB3837?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/clipcmd)
 [![Step 2: install the clipcmd VS Code extension](https://img.shields.io/badge/Step%202-Install%20the%20VS%20Code%20extension-007ACC?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0yMC41IDExSDE5VjdjMC0xLjEtLjktMi0yLTJoLTRWMy41QzEzIDIuMTIgMTEuODggMSAxMC41IDFTOCAyLjEyIDggMy41VjVINGMtMS4xIDAtMS45OS45LTEuOTkgMnYzLjhIMy41YzEuNDkgMCAyLjcgMS4yMSAyLjcgMi43cy0xLjIxIDIuNy0yLjcgMi43SDJWMjBjMCAxLjEuOSAyIDIgMmgzLjh2LTEuNWMwLTEuNDkgMS4yMS0yLjcgMi43LTIuNyAxLjQ5IDAgMi43IDEuMjEgMi43IDIuN1YyMkgxN2MxLjEgMCAyLS45IDItMnYtNGgxLjVjMS4zOCAwIDIuNS0xLjEyIDIuNS0yLjVTMjEuODggMTEgMjAuNSAxMXoiLz48L3N2Zz4%3D)](#getting-started)

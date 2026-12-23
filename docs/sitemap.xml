@@ -4,7 +4,7 @@
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://djain912.github.io/clipcmd/</loc>
-    <lastmod>2026-12-20</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image><image:loc>https://djain912.github.io/clipcmd/assets/og-image.jpg</image:loc></image:image>
@@ -12,10 +12,10 @@
     <image:image><image:loc>https://djain912.github.io/clipcmd/demo.png</image:loc></image:image>
     <video:video>
       <video:thumbnail_loc>https://djain912.github.io/clipcmd/assets/poster.jpg</video:thumbnail_loc>
-      <video:title>clipcmd 0.1.0 in 35 seconds</video:title>
-      <video:description>One click on [→ AI] sends a failed build and its output to an AI agent with secrets hidden, then the copy buttons, Alt+Shift+C, the MCP server and clipcmd init.</video:description>
+      <video:title>clipcmd in 29 seconds</video:title>
+      <video:description>An AI agent reads 7,138 tokens of test log to find one failing line. clipcmd puts copy buttons under every command, sends a failure to Claude Code, Codex or Gemini with one click on [→ AI], and lets agents read the terminal over MCP: search_output finds it in 338 tokens. clipcmd init sets it up for every agent and shell.</video:description>
       <video:content_loc>https://djain912.github.io/clipcmd/clipcmd-launch.mp4</video:content_loc>
-      <video:duration>35</video:duration>
+      <video:duration>29</video:duration>
     </video:video>
   </url>
 </urlset>
