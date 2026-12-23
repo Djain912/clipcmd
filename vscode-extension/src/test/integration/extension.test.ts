@@ -266,16 +266,18 @@ suite('clipcmd extension (in VS Code)', () => {
   });
 
   test('[→ AI] text for a terminal running an agent is pasted into it', async function () {
-    this.timeout(60000);
+    this.timeout(90000);
     // A stand-in for Claude Code: asks for bracketed paste, records what it receives
     const received = path.join(scratch, 'agent-input.txt');
+    const ready = path.join(scratch, 'agent-ready');
     const agent = path.join(scratch, 'agent.js');
     fs.writeFileSync(
       agent,
       `const fs = require('fs');
 process.stdout.write('\\x1b[?2004hagent> ');
 process.stdin.setRawMode(true);
-process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d));`
+process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d));
+fs.writeFileSync(${JSON.stringify(ready)}, '');`
     );
     // Node.js from PATH (the one running these tests)
     const exe = process.platform === 'win32' ? 'node.exe' : 'node';
@@ -292,9 +294,17 @@ process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d
       assert.ok(pid, 'the agent terminal did not start');
       const sessions = path.join(path.dirname(portFile()), 'sessions');
       fs.mkdirSync(sessions, { recursive: true });
-      await new Promise((r) => setTimeout(r, 1500)); // the agent is up and has asked for bracketed paste
+      // The agent is up and has asked for bracketed paste, and its terminal takes the paste
+      // (a fixed wait was too short for a busy CI Mac)
+      const up = Date.now() + 30000;
+      while (!(fs.existsSync(ready) && vscode.window.activeTerminal === terminal) && Date.now() < up) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.ok(fs.existsSync(ready), 'the agent did not start');
+      assert.equal(vscode.window.activeTerminal, terminal);
+      const send = path.join(sessions, `${pid}.send`);
       fs.writeFileSync(
-        path.join(sessions, `${pid}.send`),
+        send,
         JSON.stringify({ mode: 'paste', text: 'I ran this:\n$ npm test\nfailed', at: Date.now() })
       );
       const deadline = Date.now() + 15000;
@@ -304,8 +314,12 @@ process.stdin.on('data', (d) => fs.appendFileSync(${JSON.stringify(received)}, d
         if (got.includes('\x1b[201~')) break;
         await new Promise((r) => setTimeout(r, 100));
       }
-      assert.equal(got, '\x1b[200~I ran this:\r$ npm test\rfailed\x1b[201~');
-      assert.equal(fs.existsSync(path.join(sessions, `${pid}.send`)), false);
+      assert.equal(
+        got,
+        '\x1b[200~I ran this:\r$ npm test\rfailed\x1b[201~',
+        `the .send was ${fs.existsSync(send) ? 'never taken' : 'taken'}, active terminal: ${vscode.window.activeTerminal?.name}`
+      );
+      assert.equal(fs.existsSync(send), false);
       assert.equal(vscode.window.activeTerminal, terminal);
     } finally {
       terminal.dispose();
