@@ -143,6 +143,7 @@ describe('clipcmd mcp (protocol)', () => {
     const result = await call(off, 'get_last_failure');
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('clipcmd start');
+    expect(result.content[0].text).toContain('npm install -g clipcmd');
   });
 });
 

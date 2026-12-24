@@ -72,6 +72,40 @@ jobs:
         if: env.NODE_AUTH_TOKEN == ''
         run: echo "::warning::NPM_TOKEN secret not set; skipped publishing to npm (see RELEASING.md)"
 
+  # Lists server.json in the official MCP Registry. Signs in with GitHub OIDC,
+  # which grants the io.github.Djain912/* names: no secret needed.
+  mcp-registry:
+    needs: [plan, npm]
+    if: needs.plan.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.41
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Set the release version in server.json
+        run: jq --arg v "$VERSION" '.version = $v | .packages[0].version = $v' server.json > server.tmp && mv server.tmp server.json
+      - name: Wait for npm to serve this version
+        timeout-minutes: 10
+        run: until [ "$(npm view "clipcmd@$VERSION" version 2>/dev/null)" = "$VERSION" ]; do sleep 15; done
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
+
   marketplace:
     needs: [test, plan]
     if: needs.plan.outputs.vscode == 'true'

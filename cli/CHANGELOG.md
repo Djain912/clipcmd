@@ -2,8 +2,10 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.4 — 2026-12-24
 
+- **Listed in the official MCP Registry** as `io.github.Djain912/clipcmd` ([server.json](https://github.com/Djain912/clipcmd/blob/main/server.json)), so MCP clients and directories that read the registry can find clipcmd. `package.json` gains the `mcpName` the registry checks, and each CLI release now updates the listing.
+- **`clipcmd mcp` says how to install clipcmd** when no daemon is running, for MCP clients that start it through npx without a global install.
 - **Konsole: `clipcmd doctor` says why the buttons do nothing.** Konsole shows terminal links as plain text until its profile allows them, and then only for the link formats it lists (`http://`, `https://`, `file://` by default). Run in Konsole, doctor now checks the default profile and names the two settings to change. The README no longer lists Konsole as working out of the box.
 
 ## 0.1.3 — 2026-12-22

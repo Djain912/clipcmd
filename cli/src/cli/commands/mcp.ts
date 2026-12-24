@@ -67,7 +67,9 @@ export const daemonHistory: HistorySource = async (query) => {
 
 const NOT_RUNNING =
   'clipcmd is not running, so there is no terminal history to read. ' +
-  'Ask the user to run `clipcmd start` (new terminals also start it).';
+  'Ask the user to run `clipcmd start` (new terminals also start it). ' +
+  // An MCP client can launch this server through npx without a global install
+  'If clipcmd is not installed: `npm install -g clipcmd`, then `clipcmd init`.';
 
 const NO_OUTPUT_HINT =
   'Output is only captured in terminals running inside `clipcmd shell` (the default for PowerShell, bash, zsh ' +

@@ -33,7 +33,7 @@ The CLI and the extension are versioned separately. Tags pick what gets released
    git push origin cli-v1.2.3
    ```
 
-5. Watch the Release workflow: tests on Linux, macOS and Windows, then npm (with [provenance](https://docs.npmjs.com/generating-provenance-statements)) and a GitHub Release. It publishes nothing if a tag does not match its `package.json` version or a test fails. If GitHub found no runner for a test job, use **Re-run failed jobs**: the re-run publishes and updates the GitHub Release.
+5. Watch the Release workflow: tests on Linux, macOS and Windows, then npm (with [provenance](https://docs.npmjs.com/generating-provenance-statements)), a GitHub Release, and the CLI's [MCP Registry](https://registry.modelcontextprotocol.io) listing from `server.json` (its versions are set from the tag; GitHub sign-in, no secret). It publishes nothing if a tag does not match its `package.json` version or a test fails. If GitHub found no runner for a test job, use **Re-run failed jobs**: the re-run publishes and updates the GitHub Release.
 6. Check: `npm view clipcmd version` (the registry can take a few minutes to show it).
 
 If nothing reached npm, a failed release can be retried with the same version: delete the tag (`git push origin :cli-v1.2.3`, `git tag -d cli-v1.2.3`), fix, tag again.
