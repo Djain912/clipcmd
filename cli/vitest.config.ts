@@ -39,6 +39,9 @@ export default defineConfig({
       CLIPCMD_COPY_FEEDBACK: '0',
       // The hooks change their links inside Windows Terminal; tests opt in explicitly
       WT_SESSION: '',
+      // and `doctor` checks Konsole's profile only inside Konsole
+      KONSOLE_DBUS_SESSION: '',
+      KONSOLE_VERSION: '',
       // `uninstall --all` and `doctor` look at every shell, PowerShell included
       CLIPCMD_POWERSHELL_PROFILE: FAKE_POWERSHELL_PROFILE,
       LOCALAPPDATA: FAKE_LOCALAPPDATA,

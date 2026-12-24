@@ -62,7 +62,7 @@ export async function runChecks(): Promise<Check[]> {
   );
 
   const warnings: string[] = [];
-  ConfigManager.load((w) => warnings.push(w));
+  const config = ConfigManager.load((w) => warnings.push(w));
   checks.push(
     warnings.length === 0
       ? { level: 'ok', title: `Config ${fs.existsSync(getConfigFile()) ? getConfigFile() : '(defaults)'}` }
@@ -153,6 +153,11 @@ export async function runChecks(): Promise<Check[]> {
     });
   }
 
+  // The links the buttons get, as the daemon picks them
+  const links = config.links === 'auto' ? (isProtocolHandlerInstalled() ? 'clipcmd' : 'http') : config.links;
+  const konsole = checkKonsole(links === 'clipcmd' ? `${scheme}://` : 'http://');
+  if (konsole) checks.push(konsole);
+
   if (process.platform === 'win32') {
     // Windows Terminal (a Store app) cannot open clipcmd:// links; buttons outside VS Code are shortcuts
     if (isProtocolHandlerInstalled()) {
@@ -237,6 +242,47 @@ function checkAgents(): Check[] {
     });
   }
   return checks;
+}
+
+/** `key=value` from a `[section]` of an INI file (KDE's config format). */
+function iniValue(text: string | undefined, section: string, key: string): string | undefined {
+  let inSection = false;
+  for (const line of (text ?? '').split(/\r?\n/)) {
+    const header = /^\s*\[(.*)\]\s*$/.exec(line);
+    if (header) inSection = header[1] === section;
+    else if (inSection && line.startsWith(`${key}=`)) return line.slice(key.length + 1).trim();
+  }
+  return undefined;
+}
+
+/**
+ * Inside Konsole: its profile shows OSC 8 links as plain text until "Allow escape
+ * sequences for links" is on, and then accepts only the link formats it lists
+ * (http://, https:// and file:// by default), so the buttons do nothing.
+ * shortcut: reads the default profile only (not one picked for a single tab, not a
+ * Parent profile); add those if users switch profiles.
+ */
+export function checkKonsole(needed: string, env: NodeJS.ProcessEnv = process.env): Check | undefined {
+  if (!env.KONSOLE_DBUS_SESSION && !env.KONSOLE_VERSION) return undefined;
+  const home = os.homedir();
+  const rc = readText(path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'konsolerc'));
+  const name = iniValue(rc, 'Desktop Entry', 'DefaultProfile');
+  const profiles = path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'konsole');
+  const profile = name ? readText(path.resolve(profiles, name)) : undefined; // none: Konsole's built-in profile
+  const allowed = iniValue(profile, 'Interaction Options', 'AllowEscapedLinks') === 'true';
+  const listed = (iniValue(profile, 'Interaction Options', 'EscapedLinksSchema') ?? 'http://;https://;file://')
+    .split(';')
+    .includes(needed);
+  if (allowed && listed) return { level: 'ok', title: `Konsole opens the buttons (${needed} links)` };
+  const steps = [
+    !allowed && 'tick "Allow escape sequences for links"',
+    !listed && `add ${needed} to "Allowed link formats" (separated by ;)`,
+  ].filter(Boolean);
+  return {
+    level: 'warn',
+    title: 'Konsole shows the buttons as plain text, so clicking them does nothing',
+    fix: `In Konsole: Settings > Edit Current Profile > Mouse > Miscellaneous, ${steps.join(', then ')}. Then run a new command.`,
+  };
 }
 
 /**

@@ -222,7 +222,8 @@ The buttons need a terminal that supports OSC 8 hyperlinks; elsewhere they appea
 | VS Code terminal           | ✅ (works alongside VS Code's shell integration) |
 | Claude desktop app's terminal | ✅ (buttons are web links to the daemon: click one, then **OK** when it asks to open `127.0.0.1`) |
 | iTerm2, WezTerm, kitty     | ✅ |
-| GNOME Terminal, Konsole, other VTE-based terminals | ✅ |
+| GNOME Terminal, other VTE-based terminals | ✅ |
+| Konsole (KDE)              | ⚠️ needs two profile settings, see [Troubleshooting](#troubleshooting) |
 | Alacritty (0.11+)          | ✅ |
 | tmux                       | ⚠️ needs `set -ga terminal-features "*:hyperlinks"` |
 | macOS Terminal.app         | ❌ no OSC 8 support |
@@ -243,6 +244,8 @@ The buttons need a terminal that supports OSC 8 hyperlinks; elsewhere they appea
 Start with `clipcmd doctor`: it checks Node.js, the config, the daemon, each hook (and whether it is from the installed version), PowerShell's execution policy, `node-pty`, the link handler, Windows Terminal's settings, the VS Code extension and the AI agents set up for `clipcmd mcp`.
 
 **Clicking a button does nothing** — hold Ctrl (Cmd on macOS) while you click: terminals only open links on Ctrl+click.
+
+**Konsole: the buttons are plain text** — Konsole ignores terminal links until its profile allows them. In *Settings → Edit Current Profile → Mouse → Miscellaneous*, tick *Allow escape sequences for links* and add `clipcmd://` to *Allowed link formats* (it then reads `http://;https://;file://;clipcmd://`), then run a new command. Konsole warns that this lets any program show a link whose text differs from its target, which is why it is off by default. Without it, Alt+Shift+C still copies the last output. `clipcmd doctor` checks these settings when you run it in Konsole.
 
 **Windows Terminal says "Get an app to open this 'clipcmd' link"** — those buttons were printed before `clipcmd init`, or by an older clipcmd daemon (`clipcmd stop` then `clipcmd start` restarts it). Run a command for new buttons. If they do the same, run `clipcmd doctor`: it checks the shortcut template the buttons need (`clipcmd init` recreates it).
 
