@@ -12,7 +12,7 @@ Copy buttons after every terminal command: the command, its output, or both, in 
 </p>
 
 <p align="center">
-  <a href="https://hol.org/guard/extensions/mcp.clipcmd"><img src="https://img.shields.io/badge/HOL_Guard%20|%20clipcmd-2E5AAC?style=for-the-badge&logo=shield&logoColor=white" height="44" alt="Reviewed by HOL Guard"></a>
+  <a href="https://hol.org/guard/extensions/mcp.clipcmd"><img src="https://img.shields.io/badge/HOL_Guard%20|%20clipcmd-2E5AAC?style=for-the-badge&logo=shield&logoColor=white" width="300" alt="Reviewed by HOL Guard"></a>
 </p>
 
 <p align="center">
