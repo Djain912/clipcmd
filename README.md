@@ -20,7 +20,7 @@
 <p align="center">
   <a href="https://github.com/Djain912/clipcmd/actions/workflows/ci.yml"><img src="https://github.com/Djain912/clipcmd/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/clipcmd"><img src="https://img.shields.io/npm/v/clipcmd" alt="npm"></a>
-  <a href="https://marketplace.visualstudio.com/items?itemName=djain912.clipcmd"><img src="https://img.shields.io/visual-studio-marketplace/v/djain912.clipcmd?label=VS%20Code" alt="VS Code Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=djain912.clipcmd"><img src="https://img.shields.io/badge/VS%20Code-extension-007ACC" alt="VS Code Marketplace"></a>
   <a href="https://djain912.github.io/clipcmd/"><img src="https://img.shields.io/badge/website-djain912.github.io%2Fclipcmd-38BDF8" alt="Website"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="MIT"></a>
 </p>
