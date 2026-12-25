@@ -7,6 +7,18 @@ Copy buttons after every terminal command: the command, its output, or both, in 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node >=20](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org)
 
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/Djain912/clipcmd"><img src="https://glama.ai/mcp/servers/Djain912/clipcmd/badges/card.svg" width="480" alt="clipcmd MCP server on Glama"></a>
+</p>
+
+<p align="center">
+  <a href="https://hol.org/guard/extensions/mcp.clipcmd"><img src="https://img.shields.io/badge/HOL_Guard%20|%20clipcmd-2E5AAC?style=for-the-badge&logo=shield&logoColor=white" height="44" alt="Reviewed by HOL Guard"></a>
+</p>
+
+<p align="center">
+  The MCP server is listed on <a href="https://glama.ai/mcp/servers/Djain912/clipcmd">Glama</a>, and its <a href="https://hol.org/guard/extensions/mcp.clipcmd">HOL Guard extension</a> is reviewed and merged.
+</p>
+
 ![clipcmd in 29 seconds: an AI agent reads 7,138 tokens of test log to find one failing line; then the copy buttons, Alt+Shift+C, [→ AI] sending the failure to Claude Code, the MCP server cutting it to 338 tokens with search_output, and clipcmd init for every agent and shell](https://raw.githubusercontent.com/Djain912/clipcmd/main/docs/demo.gif)
 
 [**▶ Download the 29-second video with sound (MP4, 3.3 MB)**](https://github.com/Djain912/clipcmd/raw/main/docs/clipcmd-launch.mp4)
