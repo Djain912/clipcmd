@@ -26,15 +26,17 @@
 </p>
 
 <p align="center">
-  <a href="https://glama.ai/mcp/servers/Djain912/clipcmd"><img src="https://glama.ai/mcp/servers/Djain912/clipcmd/badges/card.svg" width="480" alt="clipcmd MCP server on Glama"></a>
-</p>
-
-<p align="center">
   <a href="https://hol.org/guard/extensions/mcp.clipcmd"><img src="https://img.shields.io/badge/HOL_Guard%20|%20clipcmd-2E5AAC?style=for-the-badge&logo=shield&logoColor=white" width="300" alt="Reviewed by HOL Guard"></a>
 </p>
 
 <p align="center">
-  The MCP server is listed on <a href="https://glama.ai/mcp/servers/Djain912/clipcmd">Glama</a>, and its <a href="https://hol.org/guard/extensions/mcp.clipcmd">HOL Guard extension</a> is reviewed and merged.
+  <a href="https://glama.ai/mcp/servers/Djain912/clipcmd"><img src="https://glama.ai/mcp/servers/Djain912/clipcmd/badges/card.svg" width="480" alt="clipcmd MCP server on Glama"></a>
+  &nbsp;
+  <a href="https://mcprush.com/to/clipcmd-mcp?ref=badge"><img src="https://mcprush.com/badge/clipcmd-mcp/card.svg" alt="clipcmd MCP server"></a>
+</p>
+
+<p align="center">
+  The MCP server is listed on <a href="https://glama.ai/mcp/servers/Djain912/clipcmd">Glama</a> and <a href="https://mcprush.com/to/clipcmd-mcp?ref=badge">MCP Rush</a>, and its <a href="https://hol.org/guard/extensions/mcp.clipcmd">HOL Guard extension</a> is reviewed and merged.
 </p>
 
 <p align="center">
@@ -82,56 +84,3 @@ You need [Node.js](https://nodejs.org) 20 or newer (`node -v` tells you which on
 
    ```bash
    npm install -g clipcmd
-   ```
-
-2. **Set it up for your shell** (run this in the shell you use; once per shell):
-
-   ```bash
-   clipcmd init
-   ```
-
-3. **Install the VS Code extension** — any one of:
-   - open the [clipcmd page on the Marketplace](https://marketplace.visualstudio.com/items?itemName=djain912.clipcmd) and click **Install**;
-   - in VS Code, open the Extensions view (**Ctrl+Shift+X**, **Cmd+Shift+X** on macOS), search **clipcmd**, and click **Install**;
-   - or run:
-
-     ```bash
-     code --install-extension djain912.clipcmd
-     ```
-
-4. **Open a new terminal** window or tab.
-5. Run any command, for example `git status`. The buttons appear under its output.
-6. Hold **Ctrl** (**Cmd** on macOS) and click a button. A small **✓ Copied** confirmation appears; paste anywhere.
-
-Something not working? Run `clipcmd doctor`: it checks everything and says how to fix it.
-
-## Learn more
-
-- [**The clipcmd website**](https://djain912.github.io/clipcmd/) — a live demo you can click, the video, and the FAQ
-- [How to use it](cli/README.md#using-clipcmd) — the buttons, collecting several commands, where output can be copied
-- [Configuration](cli/README.md#configuration) — `~/.config/clipcmd/config.json` and environment variables
-- [Troubleshooting](cli/README.md#troubleshooting)
-- [Updating and uninstalling](cli/README.md#updating)
-- [The VS Code extension](vscode-extension/README.md)
-
-## How it works
-
-A small background program (the daemon) listens on `127.0.0.1`. A hook in your shell's startup file tells it about each command and prints the buttons when the command finishes. The buttons are links: a Ctrl+click opens a tiny handler registered for your user account, which asks the daemon to copy — no browser, no window — and a "✓ Copied" confirmation appears (a tag next to the pointer on Windows). To know what a command printed, interactive terminals run inside a recorder (`clipcmd shell`, automatic); in VS Code, the extension reads the output from VS Code's shell integration instead. Nothing leaves your machine.
-
-Details: [cli/README.md](cli/README.md#how-it-works).
-
-## This repository
-
-| Directory | What | Published as |
-|---|---|---|
-| [`cli/`](cli) | The `clipcmd` command, background daemon and shell hooks — [full documentation](cli/README.md) | [`clipcmd` on npm](https://www.npmjs.com/package/clipcmd) |
-| [`vscode-extension/`](vscode-extension) | Output capture and daemon controls for VS Code's terminal | [`djain912.clipcmd` on the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=djain912.clipcmd) |
-| [`docs/`](docs) | The website, the launch video and the images in the READMEs | [djain912.github.io/clipcmd](https://djain912.github.io/clipcmd/) (GitHub Pages) |
-
-## Contributing
-
-Bug reports and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md). Releases: [RELEASING.md](RELEASING.md).
-
-## License
-
-[MIT](LICENSE) © Djain912
