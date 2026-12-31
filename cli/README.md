@@ -168,6 +168,7 @@ Restart the app, then just ask: *"why did my build fail?"*, *"fix the error from
 - `list_recent_commands`: your recent commands with their exit codes and folders, and the ones still running.
 - `get_command_output`: a command and its output, or any part of it by line. For a command still running (a dev server, a watcher) it is the output so far, and the agent can read just the new lines later. Terminals inside `clipcmd shell` have it while the command runs; VS Code sends the output when the command finishes.
 - `search_output`: only the lines matching a pattern, with the lines around them, so a 5,000-line test log costs a few hundred tokens instead of tens of thousands.
+- `wait_for_output`: waits until a running command prints a line matching a pattern, or ends, so the agent does not read your dev server again and again (*"tell me when it has recompiled"*). Only what is printed from the call on counts. It waits at most 50 seconds at a time and can be called again without missing anything.
 
 Output reaches the agent as plain text: no colors, a progress bar as its last frame, a line repeated 300 times as one line and a count. Agents see only what clipcmd keeps: your last `ringBufferSize` commands, in the daemon's memory.
 

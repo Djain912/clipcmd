@@ -141,7 +141,7 @@ describe.skipIf(!BASH || !pty)('clipcmd shell (real PTY, end to end)', () => {
     try {
       await waitFor(() => stripAnsi(screen).includes('READY>'), 20000);
       // Prints, redraws a progress line with \r, then waits for Enter: it keeps running
-      term.write(`for i in 1 2 3; do echo "tick $i"; sleep 0.2; done; printf 'build 10%%\\r'; sleep 0.3; printf 'build 100%%\\n'; read -r _; (exit 3)\r`);
+      term.write(`for i in 1 2 3; do echo "tick $i"; sleep 0.2; done; printf 'build 10%%\\r'; sleep 0.3; printf 'build 100%%\\n'; read -r _; echo "server ready"; read -r _; (exit 3)\r`);
       // Wait as an agent would: the raw bytes may never hold "build 100%" in one piece (Windows
       // pseudo-console repaints only the characters that changed)
       let id: string | undefined;
@@ -157,7 +157,17 @@ describe.skipIf(!BASH || !pty)('clipcmd shell (real PTY, end to end)', () => {
       expect(await tool('get_command_output', { id, start_line: 5 })).toContain('nothing from line 5 on yet');
       expect(await tool('search_output', { pattern: 'tick 2', context: 0 })).toContain('  2: tick 2');
 
-      term.write('\r'); // Enter ends it, with exit code 3
+      // An agent waits for what it prints next. Enter goes in after the wait has taken its first look
+      const waiting = tool('wait_for_output', { id, pattern: 'server ready' });
+      setTimeout(() => term.write('\r'), 1500);
+      const ready = await waiting;
+      expect(ready).toContain('Matched /server ready/i after');
+      expect(ready).toContain(': server ready');
+
+      // ...and then for it to end
+      const ending = tool('wait_for_output', { id, pattern: 'never printed' });
+      setTimeout(() => term.write('\r'), 1500); // Enter ends it, with exit code 3
+      expect(await ending).toContain('The command ended (exit 3) without a new line matching');
       await waitFor(() => daemon.ringBuffer.getAll()[0]?.outputFromClient === true, 15000);
       const failure = await tool('get_last_failure');
       expect(failure).toContain('and it failed with exit code 3:');

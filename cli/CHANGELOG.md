@@ -2,6 +2,10 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.1.5 — 2026-12-31
+
+- **AI agents can wait for terminal output.** `clipcmd mcp` has a new tool, `wait_for_output`: it returns when a running command prints a line matching a pattern (a dev server says it is ready, a watcher reports an error) or when the command ends, so the agent no longer reads the same output again and again. Only lines printed from the call on count, also after a watcher clears the screen or old lines leave the scrollback, and nothing printed between two waits is missed. It waits at most 50 seconds per call. Output arrives while a command runs only in terminals inside `clipcmd shell`; elsewhere the wait ends when the command does.
+
 ## 0.1.4 — 2026-12-24
 
 - **Listed in the official MCP Registry** as `io.github.Djain912/clipcmd` ([server.json](https://github.com/Djain912/clipcmd/blob/main/server.json)), so MCP clients and directories that read the registry can find clipcmd. `package.json` gains the `mcpName` the registry checks, and each CLI release now updates the listing.

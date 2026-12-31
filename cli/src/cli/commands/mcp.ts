@@ -12,7 +12,7 @@
 import * as readline from 'node:readline';
 import { ConfigManager } from '../../config/config';
 import { readHistoryKey, readPortFile } from '../../config/portFile';
-import { fenceFor, formatForAgent, plainText } from '../../shared/agents';
+import { fenceFor, formatForAgent, plainText, REPEATS } from '../../shared/agents';
 import { redactSecrets } from '../../shared/redact';
 import { httpGet } from '../../shared/daemonClient';
 
@@ -78,6 +78,12 @@ const NO_OUTPUT_HINT =
 const RUNNING_NO_OUTPUT_HINT =
   'Nothing printed yet, or it runs where output only arrives when it finishes (VS Code sends it then; ' +
   'terminals inside `clipcmd shell` show it while it runs).';
+
+/** wait_for_output's longest wait: MCP clients commonly give up on a call after 60 s. */
+const MAX_WAIT_SECONDS = 50;
+const WAIT_POLL_MS = 500;
+/** A command that just ended: what its terminal showed replaces the raw capture a moment later. */
+const SETTLE_MS = 1500;
 
 const ID_ARG = { type: 'string', description: 'From list_recent_commands.' };
 const MAX_CHARS_ARG = { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Default 10000.' };
@@ -153,6 +159,27 @@ const TOOLS = [
     },
     annotations: READ_ONLY,
   },
+  {
+    name: 'wait_for_output',
+    title: 'Wait for terminal output',
+    description:
+      'Waits until a running command (dev server, watcher, long build) prints a line matching a pattern, or ends: ' +
+      'use it instead of reading again and again, e.g. "ready|compiled|error" after changing code. Only lines ' +
+      'printed from this call on count (or since your last wait on that command). Output arrives while running ' +
+      'from terminals inside `clipcmd shell`; elsewhere this returns when the command ends.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: ID_ARG,
+        pattern: { type: 'string', description: 'Regex, case-insensitive, or plain text.' },
+        timeout_seconds: { type: 'integer', minimum: 1, maximum: MAX_WAIT_SECONDS, description: 'Default 30. Call again to keep waiting.' },
+        start_line: { type: 'integer', minimum: 1, description: 'Count lines from this one on; 1: also what is already printed.' },
+      },
+      required: ['id', 'pattern'],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
 ];
 
 const INSTRUCTIONS =
@@ -203,6 +230,32 @@ function inFolder(dir: string, folder: string | undefined): boolean {
   return f === '' || d === f || d.startsWith(f + (windows ? '\\' : '/'));
 }
 
+/** A pattern argument: a regex, or plain text when it is not a valid one. Case-insensitive. */
+function patternArg(value: string): RegExp {
+  try {
+    return new RegExp(value, 'i');
+  } catch {
+    return new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  }
+}
+
+/**
+ * The index of the first line of `after` that `before` had not shown. Output grows at the
+ * end, its last lines get redrawn (progress bars), watchers clear the screen and old lines
+ * fall out of the terminal's scrollback: so it is the longest stretch of `before` that
+ * `after` starts with.
+ */
+export function firstNewLine(before: string[], after: string[]): number {
+  let kept = 0;
+  for (let from = 0; from < before.length - kept; from++) {
+    let n = 0;
+    while (from + n < before.length && before[from + n] === after[n]) n++;
+    kept = Math.max(kept, n);
+  }
+  // A higher repeat count means the line above it was printed again
+  return kept > 0 && after[kept]?.startsWith(REPEATS) ? kept - 1 : kept;
+}
+
 function text(content: string, isError = false): Json {
   return { content: [{ type: 'text', text: content }], ...(isError ? { isError: true } : {}) };
 }
@@ -235,8 +288,15 @@ export function createMcpServer(options: {
   hideSecrets?: () => boolean;
   version: string;
   now?: () => number;
+  /** True once the client has gone: nothing waits any longer. */
+  closed?: () => boolean;
 }): (message: unknown) => Promise<Json | undefined> {
   const now = options.now ?? Date.now;
+  const closed = options.closed ?? (() => false);
+  /** What each waited-for command had printed when last looked at, so nothing falls between two waits. */
+  const waited = new Map<string, string[]>();
+  /** Requests the client has given up on (the user stopped the agent): their waits end. */
+  const cancelled = new Set<unknown>();
   const hideSecrets = options.hideSecrets ?? (() => ConfigManager.load().hideSecrets);
 
   /** A finished or running command with its output, or undefined when it is not in the history. */
@@ -301,7 +361,30 @@ export function createMcpServer(options: {
     return `${head}\nLines ${from}-${to} of ${total}:\n${fence}\n${body}\n${fence}\n${next.trim()}`.trimEnd();
   };
 
-  const tools: Record<string, (args: Json) => Promise<Json>> = {
+  /** A command's header, then the lines at `around` with `context` lines each side; ":" marks a match. */
+  const section = (t: Target, hide: boolean, lines: string[], matches: Set<number>, around: number[], context: number): string => {
+    const command = hide ? redactSecrets(plainText(t.command)).text : plainText(t.command);
+    const out = [`$ ${command}  (id ${t.id} | ${t.running ? 'running' : status(t.exitCode)} | ${t.running ? 'since ' : ''}${ago(now() - t.at)} | ${t.pwd})`];
+    let last = -1;
+    for (const hit of around) {
+      const from = Math.max(hit - context, last + 1);
+      if (last >= 0 && from > last + 1) out.push('  --');
+      for (let i = from; i <= Math.min(hit + context, lines.length - 1); i++) {
+        const line = lines[i].length > MAX_LINE_CHARS ? `${lines[i].slice(0, MAX_LINE_CHARS)}…` : lines[i];
+        out.push(`  ${i + 1}${matches.has(i) ? ':' : '-'} ${line}`);
+        last = i;
+      }
+    }
+    return out.join('\n');
+  };
+
+  const fenced = (body: string): string => {
+    const fence = fenceFor(body);
+    return `${fence}\n${body}\n${fence}`;
+  };
+
+  /** `gone` turns true once nobody will read the answer. */
+  const tools: Record<string, (args: Json, gone: () => boolean) => Promise<Json>> = {
     async list_recent_commands(args) {
       // Command lines carry secrets too (`export API_KEY=...`, `curl -H "Authorization: ..."`)
       const hide = hideSecrets();
@@ -362,12 +445,7 @@ export function createMcpServer(options: {
 
     async search_output(args) {
       if (typeof args.pattern !== 'string' || args.pattern === '') return text('pattern is required.', true);
-      let pattern: RegExp;
-      try {
-        pattern = new RegExp(args.pattern, 'i');
-      } catch {
-        pattern = new RegExp(args.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); // not a valid regex: plain text
-      }
+      const pattern = patternArg(args.pattern);
       const context = intArg(args.context, 2, 0, 20);
       const maxMatches = intArg(args.max_matches, 50, 1, 500);
       let targets: Target[];
@@ -395,20 +473,7 @@ export function createMcpServer(options: {
         const used = hits.slice(0, maxMatches - shown);
         if (used.length === 0) continue;
         shown += used.length;
-        const isHit = new Set(hits);
-        const command = hide ? redactSecrets(plainText(t.command)).text : plainText(t.command);
-        const out = [`$ ${command}  (id ${t.id} | ${t.running ? 'running' : status(t.exitCode)} | ${t.running ? 'since ' : ''}${ago(now() - t.at)} | ${t.pwd})`];
-        let last = -1;
-        for (const hit of used) {
-          const from = Math.max(hit - context, last + 1);
-          if (last >= 0 && from > last + 1) out.push('  --');
-          for (let i = from; i <= Math.min(hit + context, lines.length - 1); i++) {
-            const line = lines[i].length > MAX_LINE_CHARS ? `${lines[i].slice(0, MAX_LINE_CHARS)}…` : lines[i];
-            out.push(`  ${i + 1}${isHit.has(i) ? ':' : '-'} ${line}`);
-            last = i;
-          }
-        }
-        sections.push(out.join('\n'));
+        sections.push(section(t, hide, lines, new Set(hits), used, context));
       }
       if (targets.length === 0) return text("No commands in clipcmd's history yet.");
       const where = targets.length === 1 ? 'that command' : `the ${targets.length} most recent commands`;
@@ -419,6 +484,57 @@ export function createMcpServer(options: {
         `${total} matching line${total === 1 ? '' : 's'} for /${pattern.source}/i in ${sections.length} of ${where} ` +
           `(line number, ":" for a match, "-" around it).${more}\n${fence}\n${sections.join('\n\n')}\n${fence}`
       );
+    },
+
+    async wait_for_output(args, gone) {
+      if (typeof args.pattern !== 'string' || args.pattern === '') return text('pattern is required.', true);
+      const id = typeof args.id === 'string' ? args.id : '';
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return text('id is required: list_recent_commands shows the running commands with their ids.', true);
+      const pattern = patternArg(args.pattern);
+      const startLine = numberArg(args.start_line);
+      const seconds = intArg(args.timeout_seconds, 30, 1, MAX_WAIT_SECONDS);
+      const began = Date.now();
+      const hide = hideSecrets();
+      let before: string[] | undefined;
+
+      for (;;) {
+        const t = await lookup(id);
+        if (!t) return text(`No command with id ${id} in clipcmd's history (it keeps the most recent ones).`, true);
+        if (t.agent) return text(`That is an AI agent (${t.agent}) running in a terminal; clipcmd does not read its screen.`, true);
+        const lines = linesOf(t, hide);
+        // A command that had already ended has nothing more to come: all of it counts
+        before ??= waited.get(id) ?? (t.running ? lines : []);
+
+        if (t.running || now() - t.at >= SETTLE_MS) {
+          const first = startLine === undefined ? firstNewLine(before, lines) : Math.max(1, startLine) - 1;
+          const matches = lines.flatMap((line, i) => (pattern.test(line) ? [i] : []));
+          const found = matches.filter((i) => i >= first);
+          const outOfTime = Date.now() - began >= seconds * 1000;
+          if (found.length > 0 || !t.running || outOfTime || gone()) {
+            // What nobody received does not count as seen
+            if (gone()) waited.set(id, before);
+            else if (lines.length > 0) waited.set(id, lines);
+            const what = `/${pattern.source}/i`;
+            // Without a match: the last lines, to see where it stands (a question waiting for an answer, a crash)
+            const around = found.length > 0 ? found.slice(0, 10) : lines.length > 0 ? [lines.length - 1] : [];
+            const body = fenced(section(t, hide, lines, new Set(found.length > 0 ? found : matches), around, found.length > 0 ? 2 : 9));
+            const took = `${Math.round((Date.now() - began) / 1000)} s`;
+            if (found.length > 0) {
+              const more = found.length > 10 ? ` ${found.length - 10} more lines match: search_output shows them.` : '';
+              return text(`Matched ${what} after ${took}; the command ${t.running ? 'is still running' : 'has ended'}.${more}\n${body}`);
+            }
+            const notes: string[] = [];
+            if (lines.length === 0) notes.push(t.running ? RUNNING_NO_OUTPUT_HINT : NO_OUTPUT_HINT);
+            if (matches.length > 0) notes.push(`Older lines do match (the last one: line ${matches[matches.length - 1] + 1}); start_line 1 counts them.`);
+            if (t.running) notes.push('Call wait_for_output again to keep waiting: nothing printed in between is missed.');
+            const result = t.running
+              ? `No new line matched ${what} in ${took}, and the command is still running.`
+              : `The command ended (${status(t.exitCode)}) without a new line matching ${what}.`;
+            return text([result, ...notes, body].join('\n'));
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+      }
     },
   };
 
@@ -432,7 +548,10 @@ export function createMcpServer(options: {
     const error = (code: number, text: string): Json => ({ jsonrpc: '2.0', id: isRequest ? id : null, error: { code, message: text } });
 
     if (typeof method !== 'string') return isRequest ? error(-32600, 'Invalid Request') : undefined;
-    if (!isRequest) return undefined; // notifications: initialized, cancelled, ...
+    if (!isRequest) {
+      if (method === 'notifications/cancelled') cancelled.add(params?.requestId);
+      return undefined; // notifications get no response
+    }
 
     switch (method) {
       case 'initialize': {
@@ -455,10 +574,12 @@ export function createMcpServer(options: {
         if (!tool) return error(-32602, `Unknown tool: ${name}`);
         const args = typeof params?.arguments === 'object' && params.arguments !== null ? (params.arguments as Json) : {};
         try {
-          return result(await tool(args));
+          return result(await tool(args, () => closed() || cancelled.has(id)));
         } catch (err) {
           if (err instanceof NotRunningError) return result(text(NOT_RUNNING, true));
           return result(text(`clipcmd could not read the history: ${err instanceof Error ? err.message : String(err)}`, true));
+        } finally {
+          cancelled.delete(id);
         }
       }
       default:
@@ -476,7 +597,8 @@ export async function run(args: string[]): Promise<number> {
   }
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { version } = require('../../../package.json') as { version: string };
-  const handle = createMcpServer({ history: daemonHistory, version });
+  let ended = false;
+  const handle = createMcpServer({ history: daemonHistory, version, closed: () => ended });
   const write = (message: Json) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -502,6 +624,7 @@ export async function run(args: string[]): Promise<number> {
     void work.finally(() => pending.delete(work));
   });
   await new Promise<void>((resolve) => lines.once('close', resolve));
+  ended = true; // a wait_for_output still waiting answers at once
   await Promise.all(pending);
   return 0;
 }

@@ -129,6 +129,9 @@ export function plainText(text: string): string {
   return collapseRepeats(shown);
 }
 
+/** How the line standing for a run of repeats starts. */
+export const REPEATS = '… the line above repeats ';
+
 /** Runs of the same line become one line and a count; runs of blank lines become one. */
 function collapseRepeats(text: string): string {
   const lines = text.split('\n');
@@ -138,7 +141,7 @@ function collapseRepeats(text: string): string {
     while (end < lines.length && lines[end] === lines[i]) end++;
     const count = end - i;
     if (lines[i].trim() === '' || count < 3) out.push(...lines.slice(i, lines[i].trim() === '' ? i + 1 : end));
-    else out.push(lines[i], `… the line above repeats ${count - 1} more times …`);
+    else out.push(lines[i], `${REPEATS}${count - 1} more times …`);
     i = end;
   }
   return out.join('\n');

@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createMcpServer, History, NotRunningError } from '../commands/mcp';
+import { createMcpServer, firstNewLine, History, NotRunningError } from '../commands/mcp';
+import { REPEATS } from '../../shared/agents';
 import { writeHistoryKey, writePortFile } from '../../config/portFile';
-import { BIN, makeTempDir, qs, removeDir, request, startTestDaemon, TestDaemon } from '../../../test/helpers';
+import { BIN, makeTempDir, qs, removeDir, request, startTestDaemon, TestDaemon, waitFor } from '../../../test/helpers';
 
 const NOW = 10_000_000;
 
@@ -62,11 +63,13 @@ describe('clipcmd mcp (protocol)', () => {
     expect(await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
   });
 
-  it('lists four read-only tools', async () => {
+  it('lists five read-only tools', async () => {
     const list = (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
       result: { tools: Array<{ name: string; inputSchema: object; annotations: { readOnlyHint: boolean } }> };
     };
-    expect(list.result.tools.map((t) => t.name)).toEqual(['list_recent_commands', 'get_command_output', 'get_last_failure', 'search_output']);
+    expect(list.result.tools.map((t) => t.name)).toEqual([
+      'list_recent_commands', 'get_command_output', 'get_last_failure', 'search_output', 'wait_for_output',
+    ]);
     expect(list.result.tools.every((t) => t.annotations.readOnlyHint && 'type' in t.inputSchema)).toBe(true);
   });
 
@@ -209,6 +212,113 @@ describe('clipcmd mcp: running commands, parts of long output, search', () => {
     expect(token).toContain('  2: GITHUB_TOKEN=[REDACTED]');
     expect(token).not.toContain('abcdef123456');
     expect(await call(handle, 'search_output', {})).toMatchObject({ isError: true });
+  });
+});
+
+describe('clipcmd mcp: wait_for_output', () => {
+  const setup = (output: string, extra: { closed?: () => boolean; agent?: string } = {}) => {
+    const state: History = {
+      commands: [],
+      running: [{ id: 'dev', command: 'npm run dev', pwd: '/p', startedAt: NOW - 60_000, agent: extra.agent ?? null, output }],
+    };
+    const handle = createMcpServer({ history: fakeHistory(state).source, version: '1', now: () => NOW, hideSecrets: () => true, closed: extra.closed });
+    const wait = async (args: object) => (await call(handle, 'wait_for_output', { id: 'dev', ...args })).content[0].text;
+    const print = (more: string) => (state.running[0].output += more);
+    const end = (exitCode: number) => {
+      const { command, pwd, output: all = '' } = state.running.pop()!;
+      state.commands.push({ id: 'dev', command, pwd, exitCode, output: all, outputChars: all.length, finishedAt: NOW - 5000, terminal: null });
+    };
+    return { handle, wait, print, end };
+  };
+
+  it('returns when a new line matches, not for what was already printed', async () => {
+    const { wait, print } = setup('compiled successfully\n');
+    const waiting = wait({ pattern: 'compiled|error' });
+    setTimeout(() => print('file changed\ncompiled successfully\n'), 200);
+    const found = await waiting;
+    expect(found).toContain('Matched /compiled|error/i after');
+    expect(found).toContain('the command is still running.');
+    expect(found).toContain('  1- compiled successfully\n  2- file changed\n  3: compiled successfully');
+  });
+
+  it('times out saying where it stands; start_line 1 counts what is already printed', async () => {
+    const { wait } = setup('ready on 3000\nwaiting\n');
+    const timedOut = await wait({ pattern: 'ready', timeout_seconds: 1 });
+    expect(timedOut).toMatch(/No new line matched \/ready\/i in [12] s, and the command is still running\./);
+    expect(timedOut).toContain('Older lines do match (the last one: line 1); start_line 1 counts them.');
+    expect(timedOut).toContain('Call wait_for_output again');
+    expect(timedOut).toContain('  1: ready on 3000\n  2- waiting');
+    expect(await wait({ pattern: 'ready', start_line: 1 })).toContain('Matched /ready/i after 0 s');
+  });
+
+  it('misses nothing printed between two waits', async () => {
+    const { wait, print } = setup('start\n');
+    await wait({ pattern: 'error', timeout_seconds: 1 });
+    print('error: boom\nmore\n');
+    expect(await wait({ pattern: 'error' })).toContain('  2: error: boom');
+  });
+
+  it('ends a wait the client cancels, without counting what it saw as received', async () => {
+    const { handle, wait, print } = setup('start\n');
+    const waiting = call(handle, 'wait_for_output', { id: 'dev', pattern: 'never', timeout_seconds: 50 }); // request id 7
+    setTimeout(() => {
+      print('ready\n');
+      void handle({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
+    }, 200);
+    await waiting;
+    expect(await wait({ pattern: 'ready' })).toContain('  2: ready');
+  });
+
+  it('returns when the command ends, saying how it ended', async () => {
+    const { wait, end } = setup('building\n');
+    const waiting = wait({ pattern: 'done' });
+    setTimeout(() => end(2), 200);
+    const ended = await waiting;
+    expect(ended).toContain('The command ended (exit 2) without a new line matching /done/i.');
+    expect(ended).toContain('| exit 2 |');
+    expect(ended).not.toContain('Call wait_for_output again');
+  });
+
+  it('answers at once for a command that had ended, and cannot be used to guess a hidden secret', async () => {
+    const { wait, end } = setup('FAIL x\nGITHUB_TOKEN=abcdef123456\n');
+    end(1);
+    expect(await wait({ pattern: 'fail' })).toContain('Matched /fail/i after 0 s; the command has ended.');
+    const probe = await wait({ pattern: 'abcdef' });
+    expect(probe).toContain('without a new line matching');
+    expect(probe).not.toContain('abcdef123456');
+  });
+
+  it('gives a command that just ended time for its output to arrive (VS Code sends it after)', async () => {
+    const done = { id: 'dev', command: 'make', pwd: '/p', exitCode: 0, output: '', outputChars: 0, finishedAt: Date.now(), terminal: null };
+    const handle = createMcpServer({ history: fakeHistory({ commands: [done], running: [] }).source, version: '1', hideSecrets: () => true });
+    setTimeout(() => (done.output = 'linked ok\n'), 300);
+    expect((await call(handle, 'wait_for_output', { id: 'dev', pattern: 'linked' })).content[0].text).toContain('  1: linked ok');
+  });
+
+  it('stops waiting when the client has gone', async () => {
+    const { wait } = setup('idle\n', { closed: () => true });
+    expect(await wait({ pattern: 'never' })).toContain('No new line matched /never/i in 0 s');
+  });
+
+  it('rejects bad input, and does not read an AI agent\'s screen', async () => {
+    const { handle } = setup('x\n');
+    for (const args of [{ pattern: 'x' }, { id: 'dev' }, { id: '../etc', pattern: 'x' }, { id: 'gone', pattern: 'x' }]) {
+      expect(await call(handle, 'wait_for_output', args)).toMatchObject({ isError: true });
+    }
+    const agent = setup('x\n', { agent: 'claude' });
+    expect(await call(agent.handle, 'wait_for_output', { id: 'dev', pattern: 'x' })).toMatchObject({ isError: true });
+  });
+
+  it('knows new output when it is appended, redrawn, after a cleared screen, scrolled away or repeated', () => {
+    expect(firstNewLine([], ['a'])).toBe(0);
+    expect(firstNewLine(['a', 'b'], ['a', 'b'])).toBe(2);
+    expect(firstNewLine(['a', 'b'], ['a', 'b', 'c'])).toBe(2);
+    expect(firstNewLine(['a', 'build 10%'], ['a', 'build 100%'])).toBe(1);
+    expect(firstNewLine(['watching', 'error', 'x'], ['compiled'])).toBe(0);
+    expect(firstNewLine(['1', '2', '3', '4'], ['3', '4', '5'])).toBe(2); // the oldest left the scrollback
+    const twice = `${REPEATS}2 more times …`;
+    expect(firstNewLine(['x', 'E', twice], ['x', 'E', `${REPEATS}5 more times …`])).toBe(1);
+    expect(firstNewLine(['x', 'E', 'E'], ['x', 'E', twice])).toBe(1);
   });
 });
 
@@ -360,6 +470,10 @@ describe('clipcmd mcp (over stdio, with a daemon)', () => {
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_last_failure', arguments: {} } });
     send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_output', arguments: { pattern: 'db down' } } });
+    // A wait still going when the client leaves must not keep the server for the whole 50 s
+    await waitFor(() => /npm run dev  \(id [^ ]+ /.test(out));
+    const devId = /npm run dev  \(id ([^ ]+) /.exec(out)![1];
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'wait_for_output', arguments: { id: devId, pattern: 'never', timeout_seconds: 50 } } });
     child.stdin.write('{oops\n');
     child.stdin.end();
     const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
@@ -368,7 +482,8 @@ describe('clipcmd mcp (over stdio, with a daemon)', () => {
     // One JSON message per line; replies may come in any order
     const messages = out.trim().split('\n').map((line) => JSON.parse(line));
     const byId = (id: number | null) => messages.find((m) => m.id === id);
-    expect(messages).toHaveLength(4);
+    expect(messages).toHaveLength(5);
+    expect(byId(4).result.content[0].text).toContain('No new line matched /never/i');
     expect(byId(1)).toMatchObject({ result: { serverInfo: { name: 'clipcmd' } } });
     expect(byId(2).result.content[0].text).toContain('The user ran this in /proj and it failed with exit code 1');
     expect(byId(2).result.content[0].text).toContain('$ npm run build');

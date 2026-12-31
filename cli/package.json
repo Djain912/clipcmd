@@ -1,6 +1,6 @@
 {
   "name": "clipcmd",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "mcpName": "io.github.Djain912/clipcmd",
   "description": "Copy buttons after every terminal command: copy the command, its output, or both in one click. PowerShell, bash, zsh, fish.",
   "keywords": [
