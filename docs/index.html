@@ -34,10 +34,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
+  <canvas id="space" aria-hidden="true"></canvas>
 
   <header class="nav">
     <div class="wrap nav-inner">
@@ -47,6 +48,7 @@
       </a>
       <nav class="nav-links" aria-label="Sections">
         <a href="#demo">Demo</a>
+        <a href="#agents">AI agents</a>
         <a href="#video">Video</a>
         <a href="#features">Features</a>
         <a href="#how">How it works</a>
@@ -59,6 +61,7 @@
         <a class="btn btn-small" href="#install">Install</a>
       </div>
     </div>
+    <div class="progress" aria-hidden="true"></div>
   </header>
 
   <main id="main">
@@ -67,7 +70,7 @@
       <div class="wrap hero-grid">
         <div class="hero-copy">
           <p class="eyebrow">Free &amp; open source · PowerShell · bash · zsh · fish</p>
-          <h1><span class="h1-brand">clipcmd</span> Copy terminal output <span class="grad">in one click.</span></h1>
+          <h1><span class="h1-brand">clipcmd</span> <span class="word" style="--i:0">Copy</span> <span class="word" style="--i:1">terminal</span> <span class="word" style="--i:2">output</span> <span class="word hot" style="--i:3">in</span> <span class="word hot" style="--i:4">one</span> <span class="word hot" style="--i:5">click.</span></h1>
           <p class="lead">clipcmd puts copy buttons under every command you run. Ctrl+click <code>[COPY BOTH]</code> and paste the exact command and its full output into your AI agent, an issue or a chat. No selecting, no scrolling, no missed lines.</p>
           <div class="install-line">
             <code id="npm-cmd"><span class="p">$</span> npm install -g clipcmd</code>
@@ -80,27 +83,58 @@
           </div>
         </div>
 
-        <div class="hero-demo">
-          <div class="term" aria-label="Interactive demo of clipcmd in a terminal">
-            <div class="term-bar">
-              <div class="term-tabs" role="tablist" aria-label="Shell">
-                <button role="tab" class="term-tab" data-shell="powershell" aria-selected="true">PowerShell</button>
-                <button role="tab" class="term-tab" data-shell="bash" aria-selected="false">bash</button>
-                <button role="tab" class="term-tab" data-shell="zsh" aria-selected="false">zsh</button>
-                <button role="tab" class="term-tab" data-shell="fish" aria-selected="false">fish</button>
+        <div class="stage">
+          <div class="rig" id="rig">
+            <span class="keycap cap-ctrl" aria-hidden="true">Ctrl</span>
+            <span class="keycap cap-click" aria-hidden="true">+ click</span>
+            <div class="term" aria-label="Interactive demo of clipcmd in a terminal">
+              <div class="term-bar">
+                <div class="term-tabs" role="tablist" aria-label="Shell">
+                  <button role="tab" class="term-tab" data-shell="powershell" aria-selected="true">PowerShell</button>
+                  <button role="tab" class="term-tab" data-shell="bash" aria-selected="false">bash</button>
+                  <button role="tab" class="term-tab" data-shell="zsh" aria-selected="false">zsh</button>
+                  <button role="tab" class="term-tab" data-shell="fish" aria-selected="false">fish</button>
+                </div>
+                <button class="term-replay" type="button" aria-label="Replay the demo">↻</button>
               </div>
-              <button class="term-replay" type="button" aria-label="Replay the demo">↻</button>
+              <div class="term-body" id="term-body"></div>
             </div>
-            <div class="term-body" id="term-body"></div>
+            <div class="agent" id="agent">
+              <div class="agent-head">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ADE80"/><stop offset="1" stop-color="#38BDF8"/></linearGradient></defs><path fill="url(#sg)" d="M12 1.5l2.4 7.1 7.1 2.4-7.1 2.4L12 20.5l-2.4-7.1L2.5 11l7.1-2.4z"/></svg>
+                <label for="agent-box">Your AI agent <span>(click a button above: the lines fly here)</span></label>
+                <button class="agent-clear" type="button">Clear</button>
+              </div>
+              <textarea id="agent-box" spellcheck="false" placeholder="Click [→ AI], or [COPY BOTH] and then press Ctrl+V here…"></textarea>
+              <p class="agent-meta" id="agent-meta">In your own terminal you hold Ctrl (Cmd on macOS) while you click.</p>
+            </div>
           </div>
-          <div class="agent">
-            <div class="agent-head">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ADE80"/><stop offset="1" stop-color="#38BDF8"/></linearGradient></defs><path fill="url(#sg)" d="M12 1.5l2.4 7.1 7.1 2.4-7.1 2.4L12 20.5l-2.4-7.1L2.5 11l7.1-2.4z"/></svg>
-              <label for="agent-box">Your AI agent <span>(try it: click a button above, then paste here)</span></label>
-              <button class="agent-clear" type="button">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI agents: the log an agent reads, then only the lines that matter -->
+    <section class="story" id="agents" aria-labelledby="agents-title">
+      <div class="pin">
+        <div class="wrap story-grid">
+          <div class="story-copy">
+            <p class="eyebrow">For AI agents · MCP server</p>
+            <h2 id="agents-title">Your agent shouldn't read <span class="grad">the whole log.</span></h2>
+            <p class="counter" aria-hidden="true"><b id="token-count">338</b><span>tokens read</span></p>
+            <ol class="phases">
+              <li>In the video's test run, an agent reads <strong>7,138 tokens</strong> of log to find one failing line.</li>
+              <li>With clipcmd's MCP server it calls <code>search_output</code>: only the matching lines and the lines around them.</li>
+              <li>The same failing line in <strong>338 tokens</strong>. <code>clipcmd init</code> sets this up for Claude, Codex, Cursor, VS Code, Gemini CLI and more.</li>
+            </ol>
+          </div>
+          <div class="logwall" aria-hidden="true">
+            <div class="logplane" id="logplane"></div>
+            <div class="hit">
+              <p class="hit-head">search_output <span>"FAIL|Error"</span></p>
+              <pre id="hit-lines">FAIL tests/orders.test.ts &gt; POST /orders
+AssertionError: expected 500 to be 201
+Tests: 1 failed, 40 passed, 41 total</pre>
             </div>
-            <textarea id="agent-box" spellcheck="false" placeholder="Click [COPY BOTH] in the terminal, then press Ctrl+V here…"></textarea>
-            <p class="agent-meta" id="agent-meta">In your own terminal you hold Ctrl (Cmd on macOS) while you click.</p>
           </div>
         </div>
       </div>
@@ -113,6 +147,7 @@
         <div class="compare-grid">
           <div class="compare-card bad">
             <h3>Without clipcmd</h3>
+            <pre class="mini drag" aria-hidden="true"><span>src/cart.ts:42:17 - error TS2304</span><span>Cannot find name 'discount'.</span><span>42  return subtotal * (1 - discount);</span><span>Found 1 error in src/cart.ts:42</span></pre>
             <ol class="steps">
               <li>Drag-select the error</li>
               <li>Scroll, lose the selection</li>
@@ -123,6 +158,7 @@
           </div>
           <div class="compare-card good">
             <h3>With clipcmd</h3>
+            <pre class="mini grab" aria-hidden="true"><span>src/cart.ts:42:17 - error TS2304</span><span>Cannot find name 'discount'.</span><span>42  return subtotal * (1 - discount);</span><span>Found 1 error in src/cart.ts:42</span><b>[COPY BOTH]</b></pre>
             <ol class="steps">
               <li>Ctrl+click <code>[COPY BOTH]</code></li>
               <li>Paste</li>
@@ -134,15 +170,17 @@
     </section>
 
     <!-- Video -->
-    <section class="section reveal" id="video" aria-labelledby="video-title">
+    <section class="section" id="video" aria-labelledby="video-title">
       <div class="wrap narrow">
         <h2 id="video-title">Everything in <span class="grad">29 seconds.</span></h2>
         <p class="section-lead">From a failed build to your AI agent in one click, plus every button, the MCP server and setup.</p>
-        <div class="video-frame">
-          <video controls preload="none" playsinline width="1920" height="1080" poster="assets/poster.jpg">
-            <source src="clipcmd-launch.mp4" type="video/mp4">
-            Your browser cannot play this video. <a href="clipcmd-launch.mp4">Download it (MP4, 3.3 MB)</a>.
-          </video>
+        <div class="video-stage">
+          <div class="video-frame">
+            <video controls preload="none" playsinline width="1920" height="1080" poster="assets/poster.jpg">
+              <source src="clipcmd-launch.mp4" type="video/mp4">
+              Your browser cannot play this video. <a href="clipcmd-launch.mp4">Download it (MP4, 3.3 MB)</a>.
+            </video>
+          </div>
         </div>
       </div>
     </section>
@@ -153,7 +191,7 @@
         <h2 id="install-title">Two parts. <span class="grad">Install both.</span></h2>
         <p class="section-lead">You need <a href="https://nodejs.org">Node.js</a> 20 or newer (<code>node -v</code> tells you). The npm package works in every terminal; the extension adds output capture in VS Code's terminal.</p>
         <div class="parts">
-          <article class="part">
+          <article class="part tilt">
             <span class="step-badge">Step 1</span>
             <h3>The npm package <code>clipcmd</code></h3>
             <p>The command, the background daemon and the shell hooks. It puts the buttons under every command, in every terminal.</p>
@@ -164,7 +202,7 @@
             <p class="small">Run <code>clipcmd init</code> in each shell you use. It detects the shell; name it to choose: <code>bash</code>, <code>zsh</code>, <code>fish</code>, <code>powershell</code> or <code>pwsh</code>.</p>
             <a class="btn btn-npm" href="https://www.npmjs.com/package/clipcmd">clipcmd on npm</a>
           </article>
-          <article class="part">
+          <article class="part tilt">
             <span class="step-badge blue">Step 2</span>
             <h3>The VS Code extension</h3>
             <p>Makes <code>[COPY OUTPUT]</code> and <code>[COPY BOTH]</code> work in VS Code's terminal. Without it, VS Code only shows <code>[COPY CMD]</code> and <code>[+]</code>.</p>
@@ -185,52 +223,56 @@
     </section>
 
     <!-- Features -->
-    <section class="section reveal" id="features" aria-labelledby="features-title">
+    <section class="section" id="features" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 id="features-title">Four buttons. <span class="grad">Exactly what you need.</span></h2>
-        <div class="buttons-grid">
-          <article class="bcard"><code class="k green">[COPY CMD]</code><h3>The command line</h3><pre>npm run build</pre></article>
-          <article class="bcard"><code class="k blue">[COPY OUTPUT]</code><h3>The output, as clean text</h3><pre>Found 1 error in src/cart.ts:42</pre></article>
-          <article class="bcard"><code class="k grad-text">[COPY BOTH]</code><h3><code>$ command</code> + output, ready to paste</h3><pre>$ npm run build
-&gt; tsc -p .</pre></article>
-          <article class="bcard"><code class="k white">[+]</code><h3>Several commands, one paste</h3><pre>$ git status
+        <h2 id="features-title">Five buttons. <span class="grad">Exactly what you need.</span></h2>
+        <div class="stack">
+          <article class="scard c-g" style="--i:0"><div><code class="k">[COPY CMD]</code><h3>The command line</h3><p>Just what you typed, ready to run again or share.</p></div><pre>npm run build</pre></article>
+          <article class="scard c-b" style="--i:1"><div><code class="k">[COPY OUTPUT]</code><h3>The output, as clean text</h3><p>No colors, no escape codes, wrapped lines joined back.</p></div><pre>Found 1 error in src/cart.ts:42</pre></article>
+          <article class="scard c-gb" style="--i:2"><div><code class="k">[COPY BOTH]</code><h3><code>$ command</code> + output, ready to paste</h3><p>The one to use for errors: nothing is left out.</p></div><pre>$ npm run build
+&gt; tsc -p .
+Found 1 error in src/cart.ts:42</pre></article>
+          <article class="scard c-w" style="--i:3"><div><code class="k">[+]</code><h3>Several commands, one paste</h3><p>Collect them as you go; each click adds one.</p></div><pre>$ git status
 $ npm test
 $ npm run build</pre></article>
+          <article class="scard c-ai" style="--i:4"><div><code class="k">[→ AI]</code><h3>Straight into your agent</h3><p>Typed into Claude Code, Codex, Gemini CLI or VS Code's chat. You press Enter.</p></div><pre>I ran this in C:\projects\api and
+it failed with exit code 2:
+$ npm run build</pre></article>
         </div>
-        <div class="features">
-          <article class="feature">
+        <div class="features reveal">
+          <article class="feature tilt">
             <h3>[→ AI]: straight into your agent</h3>
             <p>One Ctrl+click types the command and its output into Claude Code, Codex, Gemini CLI or Copilot running in another tab, or into VS Code's chat. You press Enter.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Agents read your terminal</h3>
             <p><code>clipcmd init</code> adds clipcmd's MCP server to Claude, VS Code, Cursor, JetBrains IDEs, Codex and Gemini CLI. Ask <em>"why did my build fail?"</em> and the agent looks it up.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Secrets hidden</h3>
             <p>Known formats of API keys, tokens, passwords and private keys are replaced with <code>[REDACTED]</code> before the text reaches an AI agent. Glance at it before you send.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Clean plain text</h3>
             <p>Colors and cursor movement are resolved, progress bars keep their final state, and long lines that wrapped are joined back into one. What you paste is what the command displayed.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>✓ Copied, right where you clicked</h3>
             <p>A small tag next to the mouse pointer confirms every copy on Windows. It never takes focus and shows even with Do Not Disturb on. macOS and Linux show a short notification.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Works in your terminal</h3>
             <p>Windows Terminal, VS Code, iTerm2, WezTerm, kitty, GNOME Terminal, Alacritty, Konsole after two profile settings, and any terminal with clickable links. Your prompt, <code>$?</code> and exit codes stay intact.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Private by design</h3>
             <p>Everything stays on your machine: the daemon listens only on <code>127.0.0.1</code> and keeps your last 200 commands in memory. No accounts, no telemetry.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Starts by itself</h3>
             <p>The daemon starts with your first terminal, also after a reboot. <code>clipcmd stop</code> keeps it off until <code>clipcmd start</code>.</p>
           </article>
-          <article class="feature">
+          <article class="feature tilt">
             <h3>Fix it with one command</h3>
             <p><code>clipcmd doctor</code> checks Node.js, the hooks, the daemon, the link handler and the VS Code extension, and tells you how to fix what is missing.</p>
           </article>
@@ -239,28 +281,33 @@ $ npm run build</pre></article>
     </section>
 
     <!-- How it works -->
-    <section class="section reveal" id="how" aria-labelledby="how-title">
+    <section class="section" id="how" aria-labelledby="how-title">
       <div class="wrap">
         <h2 id="how-title">How it works, <span class="grad">behind the scenes.</span></h2>
-        <ol class="flow">
-          <li><span class="n">1</span><h3>A hook in your shell</h3><p><code>clipcmd init</code> adds a small hook to your shell's startup file. It tells the daemon when each command starts and ends.</p></li>
-          <li><span class="n">2</span><h3>A daemon on 127.0.0.1</h3><p>A tiny background program remembers your recent commands and their output, and builds the buttons.</p></li>
-          <li><span class="n">3</span><h3>Buttons are links</h3><p>Each button is a terminal hyperlink. A Ctrl+click runs a handler registered for your user account, with no browser and no window.</p></li>
-          <li><span class="n">4</span><h3>Straight to your clipboard</h3><p>The daemon copies exactly what you asked for, and the ✓ Copied tag confirms it.</p></li>
-        </ol>
+        <div class="pipeline" id="pipeline">
+          <div class="beam" aria-hidden="true"><i></i></div>
+          <ol class="flow">
+            <li><span class="n">1</span><h3>A hook in your shell</h3><p><code>clipcmd init</code> adds a small hook to your shell's startup file. It tells the daemon when each command starts and ends.</p></li>
+            <li><span class="n">2</span><h3>A daemon on 127.0.0.1</h3><p>A tiny background program remembers your recent commands and their output, and builds the buttons.</p></li>
+            <li><span class="n">3</span><h3>Buttons are links</h3><p>Each button is a terminal hyperlink. A Ctrl+click runs a handler registered for your user account, with no browser and no window.</p></li>
+            <li><span class="n">4</span><h3>Straight to your clipboard</h3><p>The daemon copies exactly what you asked for, and the ✓ Copied tag confirms it.</p></li>
+          </ol>
+        </div>
         <p class="small center">To know what a command printed, interactive terminals run inside a recorder (<code>clipcmd shell</code>, automatic); in VS Code, the extension reads the output from VS Code's shell integration. <a href="https://github.com/Djain912/clipcmd/blob/main/cli/README.md#how-it-works">Read the details</a>.</p>
       </div>
     </section>
 
     <!-- Compatibility -->
-    <section class="section reveal" id="compat" aria-labelledby="compat-title">
+    <section class="section" id="compat" aria-labelledby="compat-title">
       <div class="wrap">
         <h2 id="compat-title">Works where <span class="grad">you work.</span></h2>
-        <div class="compat">
-          <div><h3>Shells</h3><ul class="chips"><li>Windows PowerShell 5.1</li><li>PowerShell 7</li><li>bash</li><li>Git Bash</li><li>zsh</li><li>fish</li></ul></div>
-          <div><h3>Terminals</h3><ul class="chips"><li>Windows Terminal</li><li>VS Code</li><li>iTerm2</li><li>WezTerm</li><li>kitty</li><li>GNOME Terminal</li><li>Konsole (two settings)</li><li>Alacritty</li></ul></div>
-          <div><h3>Systems</h3><ul class="chips"><li>Windows</li><li>macOS</li><li>Linux</li></ul></div>
-        </div>
+      </div>
+      <div class="belts">
+        <div class="belt"><h3>Shells</h3><div class="track"><ul class="chips"><li>Windows PowerShell 5.1</li><li>PowerShell 7</li><li>bash</li><li>Git Bash</li><li>zsh</li><li>fish</li></ul></div></div>
+        <div class="belt reverse"><h3>Terminals</h3><div class="track"><ul class="chips"><li>Windows Terminal</li><li>VS Code</li><li>iTerm2</li><li>WezTerm</li><li>kitty</li><li>GNOME Terminal</li><li>Konsole (two settings)</li><li>Alacritty</li></ul></div></div>
+        <div class="belt"><h3>Systems</h3><div class="track"><ul class="chips"><li>Windows</li><li>macOS</li><li>Linux</li></ul></div></div>
+      </div>
+      <div class="wrap">
         <p class="small center">macOS Terminal.app and the classic Windows console have no clickable links; cmd.exe cannot run hooks. tmux needs <code>set -ga terminal-features "*:hyperlinks"</code>.</p>
       </div>
     </section>
@@ -321,6 +368,7 @@ $ npm run build</pre></article>
     <span id="copied-text">Copied</span>
   </div>
 
-  <script src="app.js?v=2" defer></script>
+  <script src="app.js?v=3" defer></script>
+  <script src="scene.js?v=1" defer></script>
 </body>
 </html>

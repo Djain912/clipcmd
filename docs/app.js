@@ -1,6 +1,7 @@
 // clipcmd website: a live demo of the buttons, copy buttons, and scroll reveals.
 // The demo copies exactly what clipcmd copies: [COPY CMD] the command, [COPY OUTPUT]
-// the output as plain text, [COPY BOTH] "$ command" + output, [+] the collection.
+// the output as plain text, [COPY BOTH] "$ command" + output, [+] the collection,
+// and [→ AI] the text clipcmd hands an agent (cli/src/shared/agents.ts).
 (function () {
   'use strict';
   document.documentElement.classList.add('js');
@@ -75,6 +76,7 @@
   const COMMANDS = [
     {
       cmd: 'git status',
+      exit: 0,
       out: [
         [['On branch main']],
         [["Your branch is up to date with 'origin/main'."]],
@@ -85,6 +87,7 @@
     },
     {
       cmd: 'npm run build',
+      exit: 2,
       out: [
         [['> api@1.4.0 build']],
         [['> tsc -p .']],
@@ -100,6 +103,47 @@
   ];
   const plain = (line) => line.map((s) => s[0]).join('');
   const outputOf = (c) => c.out.map(plain).join('\n');
+  const bothOf = (c) => '$ ' + c.cmd + '\n' + outputOf(c);
+
+  // ------------------------------------------------------------------ the flight
+  const agent = document.getElementById('agent');
+  const box = document.getElementById('agent-box');
+  const meta = document.getElementById('agent-meta');
+  const defaultMeta = meta.textContent;
+  let catchTimer = 0;
+
+  // The copied lines leave the button and land in the agent box
+  function fly(from, text) {
+    if (reduceMotion || !from.animate) return;
+    const a = from.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    const lines = text.split('\n').filter((l) => l.trim()).slice(0, 6);
+    lines.forEach(function (line, i) {
+      const el = document.createElement('div');
+      el.className = 'flyer';
+      el.setAttribute('aria-hidden', 'true');
+      el.textContent = line.slice(0, 48);
+      el.style.left = a.left + 'px';
+      el.style.top = a.top + 'px';
+      document.body.appendChild(el);
+      const dx = b.left + 14 - a.left;
+      const dy = b.top + 10 + i * 17 - a.top;
+      const flight = el.animate(
+        [
+          { transform: 'perspective(600px) translate3d(0,0,0) rotateX(0deg)', opacity: 0 },
+          { transform: 'perspective(600px) translate3d(' + (dx * 0.4 + 70 - i * 24) + 'px,' + (dy * 0.25 - 70) + 'px,220px) rotateX(40deg) rotateZ(' + (i % 2 ? 9 : -9) + 'deg)', opacity: 1, offset: 0.4 },
+          { transform: 'perspective(600px) translate3d(' + dx + 'px,' + dy + 'px,0) rotateX(0deg)', opacity: 0.2 },
+        ],
+        { duration: 900, delay: i * 70, easing: 'cubic-bezier(0.5, 0, 0.2, 1)', fill: 'both' }
+      );
+      flight.onfinish = function () {
+        el.remove();
+        agent.classList.add('catch');
+        clearTimeout(catchTimer);
+        catchTimer = setTimeout(function () { agent.classList.remove('catch'); }, 900);
+      };
+    });
+  }
 
   // ------------------------------------------------------------------ the terminal
   const body = document.getElementById('term-body');
@@ -133,6 +177,7 @@
     const row = newLine();
     row.classList.add('tbtns');
     if (!reduceMotion) row.classList.add('fresh');
+    seg(row, block.exit === 0 ? '✓' : '✗ exit ' + block.exit, block.exit === 0 ? 'c-green' : 'c-red');
     const make = (label, title, handler) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -143,26 +188,34 @@
       row.appendChild(b);
       return b;
     };
-    make('[COPY CMD]', 'Copy the command', async function (e) {
-      await copyText(block.cmd);
-      showTag('Copied command', e, this);
-    });
-    make('[COPY OUTPUT]', 'Copy the output', async function (e) {
-      await copyText(outputOf(block));
-      showTag('Copied output', e, this);
-    });
-    make('[COPY BOTH]', 'Copy "$ command" and its output', async function (e) {
-      await copyText('$ ' + block.cmd + '\n' + outputOf(block));
-      showTag('Copied command + output', e, this);
-    });
+    const copies = async function (button, event, text, message) {
+      fly(button, text);
+      await copyText(text);
+      showTag(message, event, button);
+    };
+    make('[COPY CMD]', 'Copy the command', function (e) { copies(this, e, block.cmd, 'Copied command'); });
+    make('[COPY OUTPUT]', 'Copy the output', function (e) { copies(this, e, outputOf(block), 'Copied output'); });
+    make('[COPY BOTH]', 'Copy "$ command" and its output', function (e) { copies(this, e, bothOf(block), 'Copied command + output'); });
     block.plus = make('[+]', 'Add to (or remove from) the collection', async function (e) {
       const added = !selected.has(block);
       if (added) selected.add(block); else selected.delete(block);
       block.plus.classList.toggle('selected', added);
       const list = blocks.filter((b) => selected.has(b));
       const count = list.length + ' command' + (list.length === 1 ? '' : 's');
-      if (list.length) await copyText(list.map((b) => '$ ' + b.cmd + '\n' + outputOf(b) + '\n\n').join(''));
+      if (added) fly(this, bothOf(block));
+      if (list.length) await copyText(list.map((b) => bothOf(b) + '\n\n').join(''));
       showTag(added ? 'Collected: ' + count + ' copied' : 'Removed: ' + count + ' left', e, this);
+    });
+    make('[→ AI]', 'Send the command and its output to your AI agent', async function (e) {
+      const folder = shell === 'powershell' ? 'C:\\projects\\api' : '/home/dev/projects/api';
+      const outcome = block.exit === 0 ? 'succeeded' : 'failed with exit code ' + block.exit;
+      const text = 'I ran this in ' + folder + ' and it ' + outcome + ':\n\n```\n' + bothOf(block) + '\n```\n';
+      fly(this, bothOf(block));
+      box.value = text;
+      describe();
+      meta.textContent = '✓ [→ AI] put it in your agent’s prompt. In clipcmd too, you press Enter.';
+      await copyText(text);
+      showTag('Sent to your agent', e, this);
     });
   }
 
@@ -193,7 +246,7 @@
         await wait(70);
       }
       if (token !== run) return;
-      const block = { cmd: c.cmd, out: c.out };
+      const block = { cmd: c.cmd, out: c.out, exit: c.exit };
       blocks.push(block);
       buttonsFor(block);
       scrollDown();
@@ -229,9 +282,6 @@
   }
 
   // ------------------------------------------------------------------ the agent box
-  const box = document.getElementById('agent-box');
-  const meta = document.getElementById('agent-meta');
-  const defaultMeta = meta.textContent;
   function describe() {
     const text = box.value.replace(/\s+$/, '');
     if (!text) {
