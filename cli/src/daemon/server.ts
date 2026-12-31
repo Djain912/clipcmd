@@ -108,6 +108,8 @@ export class DaemonServer {
    * finalize another's command. Map order is start order (oldest first).
    */
   private readonly currentBlocks = new Map<string, Block>();
+  /** Commands on their way from running to finished (their last output is being read): lookups wait for them. */
+  private readonly finishing = new Set<Promise<unknown>>();
 
   /**
    * Sessions inside `clipcmd shell`. Its session file goes away when the
@@ -759,6 +761,7 @@ export class DaemonServer {
     }
     const limit = Math.max(1, Math.min(Number(limitParam ?? 20), 1000));
     const withOutput = id !== null || (query.get('output') === '1' && limit <= 10);
+    await Promise.allSettled(this.finishing);
     this.dropEndedSessions();
     let blocks = this.ringBuffer.getAll().reverse();
     if (id !== null) blocks = blocks.filter((b) => b.id === id);
@@ -844,6 +847,7 @@ export class DaemonServer {
       return;
     }
 
+    await Promise.allSettled(this.finishing);
     const block =
       seq !== undefined ? this.findBlockBySeq(sid as string, seq) : this.findBlockForOutput((cmd as string).trim(), sid);
     if (!block) {
@@ -921,6 +925,16 @@ export class DaemonServer {
     // Remove first so an overlapping request cannot finalize the same Block twice.
     this.currentBlocks.delete(sid);
 
+    const filed = this.fileBlock(block, exitCode);
+    this.finishing.add(filed);
+    try {
+      return await filed;
+    } finally {
+      this.finishing.delete(filed);
+    }
+  }
+
+  private async fileBlock(block: Block, exitCode: number | null): Promise<Block> {
     let captured = '';
     try {
       captured = await this.capture.endCapture(block.id);

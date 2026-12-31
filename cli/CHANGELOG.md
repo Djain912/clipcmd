@@ -5,6 +5,7 @@ All notable changes to the `clipcmd` CLI. This project follows [Semantic Version
 ## 0.1.5 — 2026-12-31
 
 - **AI agents can wait for terminal output.** `clipcmd mcp` has a new tool, `wait_for_output`: it returns when a running command prints a line matching a pattern (a dev server says it is ready, a watcher reports an error) or when the command ends, so the agent no longer reads the same output again and again. Only lines printed from the call on count, also after a watcher clears the screen or old lines leave the scrollback, and nothing printed between two waits is missed. It waits at most 50 seconds per call. Output arrives while a command runs only in terminals inside `clipcmd shell`; elsewhere the wait ends when the command does.
+- **A command no longer disappears for a moment as it ends.** While the daemon read its last output, `clipcmd mcp` could answer that there was no such command. The daemon keeps running across upgrades: `clipcmd stop` and then `clipcmd start` picks up the fix.
 
 ## 0.1.4 — 2026-12-24
 

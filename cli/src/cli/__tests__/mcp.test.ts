@@ -269,6 +269,20 @@ describe('clipcmd mcp: wait_for_output', () => {
     expect(await wait({ pattern: 'ready' })).toContain('  2: ready');
   });
 
+  it('looks again when a command is missing for a moment (older daemons), and says so when it is gone', async () => {
+    const running = { id: 'dev', command: 'make', pwd: '/p', startedAt: NOW - 1000, agent: null, output: 'building\n' };
+    const done = { id: 'dev', command: 'make', pwd: '/p', exitCode: 0, output: 'building\ndone\n', outputChars: 14, finishedAt: NOW - 5000, terminal: null };
+    const none = { commands: [], running: [] };
+    const answers = (...steps: History[]) =>
+      createMcpServer({ history: async () => (steps.length > 1 ? steps.shift()! : steps[0]), version: '1', now: () => NOW, hideSecrets: () => true });
+    const wait = async (handle: ReturnType<typeof createMcpServer>) => call(handle, 'wait_for_output', { id: 'dev', pattern: 'done' });
+    const moment = await wait(answers({ commands: [], running: [running] }, none, { commands: [done], running: [] }));
+    expect(moment.content[0].text).toContain('Matched /done/i');
+    const gone = await wait(answers({ commands: [], running: [running] }, none));
+    expect(gone).toMatchObject({ isError: true });
+    expect(gone.content[0].text).toContain('its terminal was closed');
+  });
+
   it('returns when the command ends, saying how it ended', async () => {
     const { wait, end } = setup('building\n');
     const waiting = wait({ pattern: 'done' });

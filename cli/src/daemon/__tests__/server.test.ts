@@ -1120,6 +1120,40 @@ describe('the [→ AI] button, /send and /history', () => {
       ]);
     });
 
+    it('never loses a command that is ending: /history and /output wait until it is filed as finished', async () => {
+      wrap('w');
+      await start('npm run build', 'w', { seq: '1' });
+      const [{ id }] = JSON.parse((await get('/history')).body).running;
+      // Its last output takes a moment to be read
+      const endCapture = d.capture.endCapture.bind(d.capture);
+      let reading!: () => void;
+      const started = new Promise<void>((resolve) => (reading = resolve));
+      d.capture.endCapture = async (block: string) => {
+        reading();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return endCapture(block);
+      };
+      const ending = get('/end?exitCode=1&sid=w');
+      await started;
+      const sent = new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port: d.port, path: '/output?sid=w&seq=1', method: 'POST', agent: false },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          }
+        );
+        req.on('error', reject);
+        req.end('built');
+      });
+      const res = await get(`/history?id=${id}`);
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.body).commands[0]).toMatchObject({ id, exitCode: 1 });
+      expect(await sent).toBe(200);
+      await ending;
+      expect(d.ringBuffer.getAll()[0].output).toBe('built');
+    });
+
     it('does not list `exit` (it ends the shell, so it never finishes) or commands of ended clipcmd shell sessions', async () => {
       for (const [cmd, sid] of [['exit', 'e1'], ['  logout ', 'e2'], ['exit 3;', 'e3'], ['Exit', 'e4']]) await start(cmd, sid);
       await start('exit-code-checker', 'e5');

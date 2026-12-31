@@ -496,10 +496,21 @@ export function createMcpServer(options: {
       const began = Date.now();
       const hide = hideSecrets();
       let before: string[] | undefined;
+      let missed = false;
+      const pause = () => new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
 
       for (;;) {
         const t = await lookup(id);
-        if (!t) return text(`No command with id ${id} in clipcmd's history (it keeps the most recent ones).`, true);
+        if (!t) {
+          if (before === undefined) return text(`No command with id ${id} in clipcmd's history (it keeps the most recent ones).`, true);
+          // A daemon from before 0.1.5 loses a command for a moment as it ends: look once more
+          if (!missed) {
+            missed = true;
+            await pause();
+            continue;
+          }
+          return text('That command is gone from the history: its terminal was closed, or newer commands replaced it.', true);
+        }
         if (t.agent) return text(`That is an AI agent (${t.agent}) running in a terminal; clipcmd does not read its screen.`, true);
         const lines = linesOf(t, hide);
         // A command that had already ended has nothing more to come: all of it counts
@@ -533,7 +544,7 @@ export function createMcpServer(options: {
             return text([result, ...notes, body].join('\n'));
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+        await pause();
       }
     },
   };
