@@ -87,7 +87,7 @@ Something not working? Run `clipcmd doctor`: it checks everything and says how t
 
 ## Using clipcmd
 
-**Click with Ctrl held down** (Cmd on macOS). Terminals open links only on Ctrl+click, so a plain click does nothing. The copy is silent — no browser tab, no window — and a small **✓ Copied command** tag next to the mouse pointer confirms it on Windows (it never takes focus, and shows even with Do Not Disturb on); macOS and Linux show a short notification. `"copyFeedback": false` in the [configuration](#configuration) turns it off.
+**Click with Ctrl held down** (Cmd on macOS). Terminals open links only on Ctrl+click, so a plain click does nothing. The copy is silent — no browser tab, no window — and a small **✓ Copied command** tag next to the mouse pointer confirms it on Windows (it never takes focus, and shows even with Do Not Disturb on); macOS and Linux show a short notification. If the clipboard cannot be written, it says **Copy failed** instead. `"copyFeedback": false` in the [configuration](#configuration) turns it off.
 
 **Which buttons you get.** `[COPY CMD]` and `[+]` always work. `[COPY OUTPUT]` and `[COPY BOTH]` need the command's output, which clipcmd captures:
 
@@ -311,7 +311,7 @@ Settings live in `~/.config/clipcmd/config.json` (on Windows: `C:\Users\<you>\.c
 | `maxOutputBytes` | `1048576` | Output kept per command; longer output keeps its last bytes (0 disables capture). |
 | `links`          | `"auto"`  | `"clipcmd"`: silent `clipcmd://` links; `"http"`: browser links; `"auto"`: `clipcmd://` when the handler is registered. |
 | `autoShell`      | `true`    | Run interactive terminal sessions inside `clipcmd shell` for output capture. |
-| `copyFeedback`   | `true`    | Confirm each click: a "✓ Copied" tag next to the mouse pointer on Windows, a notification on macOS and Linux. |
+| `copyFeedback`   | `true`    | Confirm each click: a "✓ Copied" tag next to the mouse pointer on Windows, a notification on macOS and Linux. It also says when a copy failed. |
 | `exitMarker`     | `true`    | Start the button line with ✓ (the command succeeded) or ✗ exit N (it failed). |
 | `copyKey`        | `true`    | Bind Alt+Shift+C in the shell hooks to copy the last output. |
 | `agentButton`    | `true`    | Show `[→ AI]` after commands with output. |

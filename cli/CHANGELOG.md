@@ -2,6 +2,10 @@
 
 All notable changes to the `clipcmd` CLI. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- A copy that fails because the clipboard cannot be written now says so: a red "Copy failed" tag on Windows, a notification on macOS and Linux. Before, the click showed nothing. (`"copyFeedback": false` turns this off too.)
+
 ## 0.1.5 — 2026-12-31
 
 - **AI agents can wait for terminal output.** `clipcmd mcp` has a new tool, `wait_for_output`: it returns when a running command prints a line matching a pattern (a dev server says it is ready, a watcher reports an error) or when the command ends, so the agent no longer reads the same output again and again. Only lines printed from the call on count, also after a watcher clears the screen or old lines leave the scrollback, and nothing printed between two waits is missed. It waits at most 50 seconds per call. Output arrives while a command runs only in terminals inside `clipcmd shell`; elsewhere the wait ends when the command does.

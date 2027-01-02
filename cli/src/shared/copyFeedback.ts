@@ -4,8 +4,11 @@ import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { getConfigDir } from '../config/paths';
 
+/** A confirmation that starts with this reports a failure (the Windows tag shows it in red). */
+export const COPY_FAILED = 'Copy failed';
+
 /**
- * "Copied" confirmation after a button click.
+ * "Copied" (or "Copy failed") confirmation after a button click.
  *
  * Windows: a small tag next to the mouse pointer ("✓ Copied command") that
  * fades out after about a second. It never takes focus, lets clicks through,
@@ -135,18 +138,27 @@ class Tag : Form
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int d = S(16), left = S(10), top = (Height - d) / 2;
-        using (Brush green = new SolidBrush(Color.FromArgb(34, 197, 94)))
-            g.FillEllipse(green, left, top, d, d);
+        bool failed = text.StartsWith("${COPY_FAILED}", StringComparison.Ordinal);
+        using (Brush dot = new SolidBrush(failed ? Color.FromArgb(239, 68, 68) : Color.FromArgb(34, 197, 94)))
+            g.FillEllipse(dot, left, top, d, d);
         using (Pen pen = new Pen(Color.White, Math.Max(1.5f, 1.8f * scale)))
         {
             pen.StartCap = LineCap.Round;
             pen.EndCap = LineCap.Round;
             pen.LineJoin = LineJoin.Round;
-            g.DrawLines(pen, new PointF[] {
-                new PointF(left + d * 0.28f, top + d * 0.52f),
-                new PointF(left + d * 0.44f, top + d * 0.68f),
-                new PointF(left + d * 0.74f, top + d * 0.36f),
-            });
+            if (failed)
+            {
+                g.DrawLine(pen, left + d * 0.34f, top + d * 0.34f, left + d * 0.66f, top + d * 0.66f);
+                g.DrawLine(pen, left + d * 0.66f, top + d * 0.34f, left + d * 0.34f, top + d * 0.66f);
+            }
+            else
+            {
+                g.DrawLines(pen, new PointF[] {
+                    new PointF(left + d * 0.28f, top + d * 0.52f),
+                    new PointF(left + d * 0.44f, top + d * 0.68f),
+                    new PointF(left + d * 0.74f, top + d * 0.36f),
+                });
+            }
         }
         Rectangle textBox = new Rectangle(left + d + S(7), 0, Width - (left + d + S(7)), Height);
         TextRenderer.DrawText(g, text, font, textBox, ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);

@@ -787,15 +787,19 @@ describe('copy confirmation', () => {
     ]);
   });
 
-  it('confirms nothing that failed, and a failing confirmation does not fail the copy', async () => {
+  it('says when the clipboard write failed, on every path that copies', async () => {
     const a = await block('a');
     await request(d.port, '/copy?id=nope&type=cmd');
     await request(d.port, `/copy?id=${a}&type=bogus`);
-    d.clipboard.fail = true;
-    expect((await request(d.port, `/copy?id=${a}&type=cmd`)).status).toBe(500);
-    expect((await request(d.port, `/select?id=${a}`)).status).toBe(500);
     expect(confirmed).toEqual([]);
 
+    d.clipboard.fail = true;
+    const paths = [`/copy?id=${a}&type=cmd`, '/copy-last?sid=a&type=cmd', `/select?id=${a}`, '/copy-selected', `/send?id=${a}`];
+    for (const path of paths) expect((await request(d.port, path)).status, path).toBe(500);
+    expect(confirmed).toEqual(paths.map(() => 'Copy failed: could not write to the clipboard'));
+  });
+
+  it('a failing confirmation does not fail the copy', async () => {
     await d.stop();
     d = await startTestDaemon({
       configDir: dir,

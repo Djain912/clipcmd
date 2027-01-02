@@ -11,6 +11,7 @@ import type { ButtonLinks } from '../shared/windowsShortcuts';
 import { removePortFileIfOwned, writePortFile } from '../config/portFile';
 import { getSessionsDir } from '../config/paths';
 import { agentOf, formatForAgent } from '../shared/agents';
+import { COPY_FAILED } from '../shared/copyFeedback';
 import { askRunningOutput, deliver } from '../shared/agentInbox';
 
 /** The `term` hooks send from the Claude desktop app's terminal (TERM_PROGRAM). */
@@ -210,6 +211,24 @@ export class DaemonServer {
     } catch (err) {
       this.log(`Copy confirmation failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** Writes the clipboard; a failure is logged and its reason returned. */
+  private async writeClipboard(text: string): Promise<string | undefined> {
+    try {
+      await this.clipboard.write(text);
+      return undefined;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.log(`Clipboard write failed: ${message}`);
+      return message;
+    }
+  }
+
+  /** Answers a copy that failed, on screen too: a click shows nothing of the response. */
+  private copyFailed(req: http.IncomingMessage, res: http.ServerResponse, message: string): void {
+    reply(req, res, 500, `Clipboard write failed: ${message}`);
+    this.confirm(`${COPY_FAILED}: could not write to the clipboard`);
   }
 
   /**
@@ -511,14 +530,8 @@ export class DaemonServer {
       return;
     }
 
-    try {
-      await this.clipboard.write(textFor(block, type));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.log(`Clipboard write failed: ${message}`);
-      reply(req, res, 500, `Clipboard write failed: ${message}`);
-      return;
-    }
+    const failed = await this.writeClipboard(textFor(block, type));
+    if (failed !== undefined) return this.copyFailed(req, res, failed);
     const what = type === 'cmd' ? 'command' : type === 'output' ? 'output' : 'command and output';
     reply(req, res, 200, `Copied ${what} to clipboard`);
     this.confirm(type === 'cmd' ? 'Copied command' : type === 'output' ? 'Copied output' : 'Copied command + output');
@@ -557,14 +570,8 @@ export class DaemonServer {
       return;
     }
 
-    try {
-      await this.clipboard.write(textFor(block, type));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.log(`Clipboard write failed: ${message}`);
-      reply(req, res, 500, `Clipboard write failed: ${message}`);
-      return;
-    }
+    const failed = await this.writeClipboard(textFor(block, type));
+    if (failed !== undefined) return this.copyFailed(req, res, failed);
     const what = type === 'cmd' ? 'command' : type === 'output' ? 'output' : 'command + output';
     reply(req, res, 200, `Copied ${what} of ${block.command}`);
     this.confirm(`Copied ${what}: ${shortCommand(block.command)}`);
@@ -597,14 +604,8 @@ export class DaemonServer {
     const blocks = this.selectedBlocks();
 
     if (blocks.length > 0) {
-      try {
-        await this.clipboard.write(formatSelection(blocks));
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.log(`Clipboard write failed: ${message}`);
-        reply(req, res, 500, `Clipboard write failed: ${message}`);
-        return;
-      }
+      const failed = await this.writeClipboard(formatSelection(blocks));
+      if (failed !== undefined) return this.copyFailed(req, res, failed);
     }
 
     const count = `${blocks.length} command${blocks.length === 1 ? '' : 's'}`;
@@ -629,14 +630,8 @@ export class DaemonServer {
   ): Promise<void> {
     const blocks = this.selectedBlocks();
 
-    try {
-      await this.clipboard.write(formatSelection(blocks));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.log(`Clipboard write failed: ${message}`);
-      reply(req, res, 500, `Clipboard write failed: ${message}`);
-      return;
-    }
+    const failed = await this.writeClipboard(formatSelection(blocks));
+    if (failed !== undefined) return this.copyFailed(req, res, failed);
     this.multiSelectQueue.clear();
     reply(req, res, 200, `Copied ${blocks.length} block${blocks.length === 1 ? '' : 's'} to clipboard`);
     this.confirm(`Copied ${blocks.length} command${blocks.length === 1 ? '' : 's'}`);
@@ -683,17 +678,8 @@ export class DaemonServer {
     const { text, hidden } = formatForAgent(block, { hideSecrets: this.hideSecrets });
     const target = this.agentFor(block);
     const now = this.now();
-    try {
-      await this.clipboard.write(text);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.log(`Clipboard write failed: ${message}`);
-      // The clipboard is only a backup when there is somewhere to send it
-      if (!target && !this.sendsToChat(block)) {
-        reply(req, res, 500, `Clipboard write failed: ${message}`);
-        return;
-      }
-    }
+    // Only a backup when there is somewhere to send the text
+    const failed = await this.writeClipboard(text);
 
     const secrets = hidden > 0 ? ` (${hidden} secret${hidden === 1 ? '' : 's'} hidden)` : '';
     try {
@@ -711,6 +697,7 @@ export class DaemonServer {
     } catch (err) {
       this.log(`Could not hand the text to the agent: ${err instanceof Error ? err.message : String(err)}`);
     }
+    if (failed !== undefined) return this.copyFailed(req, res, failed);
     reply(req, res, 200, `Copied for AI: paste it into your agent's chat${secrets}`);
     this.confirm(`Copied for AI${secrets}: paste into your agent`);
   }
