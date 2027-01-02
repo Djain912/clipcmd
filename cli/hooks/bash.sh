@@ -285,6 +285,9 @@ _clipcmd_want_autoshell() {
   if [[ "${CLIPCMD_AUTOSHELL:-}" != 1 ]]; then
     # mintty (Git Bash's own window) is not a console node-pty can relay
     [[ -t 0 && -t 1 && "${TERM:-}" != dumb && "${TERM_PROGRAM:-}" != mintty ]] || return 1
+    # Not the Claude desktop app's terminal: it starts tracking commands after this
+    # file, which a nested shell would prevent (=1 still forces it)
+    [[ "${TERM_PROGRAM:-}" != claude-desktop ]] || return 1
     [[ -z "${INSIDE_EMACS:-}${SSH_CONNECTION:-}" ]] || return 1
     local config="" off='"autoShell"[[:space:]]*:[[:space:]]*false'
     [[ -r "$_clipcmd_dir/config.json" ]] && IFS= read -r -d '' config < "$_clipcmd_dir/config.json"

@@ -352,6 +352,10 @@ describe.skipIf(!onWindows)('Windows integration (end to end)', () => {
       await waitFor(() => /plain=(True|False)(,(True|False))*/.test(ps.screen()), 15000);
       const got = /plain=((?:True|False)(?:,(?:True|False))*)/.exec(ps.screen())![1].split(',');
       expect(got).toEqual(cases.map(([, expected]) => (expected ? 'True' : 'False')));
+      // However it is started, the Claude desktop app's terminal is not wrapped
+      ps.term.write(`$env:TERM_PROGRAM='claude-desktop'; "claude=$(__Clipcmd-IsPlainInteractive @('powershell.exe'))"\r`);
+      await waitFor(() => /claude=(True|False)/.test(ps.screen()), 15000);
+      expect(/claude=(True|False)/.exec(ps.screen())![1]).toBe('False');
       ps.term.write('exit\r');
       await waitFor(() => ps.exitCode() !== undefined, 15000);
 

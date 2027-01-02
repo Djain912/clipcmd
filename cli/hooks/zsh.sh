@@ -172,6 +172,9 @@ _clipcmd_want_autoshell() {
   [[ -z "${CLIPCMD_SESSION:-}" && "${CLIPCMD_AUTOSHELL:-}" != 0 && "${TERM_PROGRAM:-}" != vscode ]] || return 1
   if [[ "${CLIPCMD_AUTOSHELL:-}" != 1 ]]; then
     [[ -o interactive && -t 0 && -t 1 && "${TERM:-}" != dumb ]] || return 1
+    # Not the Claude desktop app's terminal: it starts tracking commands after this
+    # file, which a nested shell would prevent (=1 still forces it)
+    [[ "${TERM_PROGRAM:-}" != claude-desktop ]] || return 1
     [[ -z "${INSIDE_EMACS:-}${SSH_CONNECTION:-}" ]] || return 1
     local config=""
     [[ -r "$_clipcmd_dir/config.json" ]] && config="$(<"$_clipcmd_dir/config.json")"

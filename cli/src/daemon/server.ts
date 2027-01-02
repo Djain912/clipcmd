@@ -986,9 +986,14 @@ function formatSelection(blocks: Block[]): string {
 
 /** One line, starting with 'clipcmd:' so the VS Code extension leaves it out of copied output. */
 function captureHint(term: string | undefined): string {
-  return term === 'vscode'
-    ? `clipcmd: install the ${buildOsc8Button('clipcmd VS Code extension', EXTENSION_URL)} to also copy command output here: ${EXTENSION_INSTALL}`
-    : 'clipcmd: to also copy command output, run this shell inside `clipcmd shell`.';
+  if (term === 'vscode') {
+    return `clipcmd: install the ${buildOsc8Button('clipcmd VS Code extension', EXTENSION_URL)} to also copy command output here: ${EXTENSION_INSTALL}`;
+  }
+  // Not automatic there: see the shell hooks
+  if (term === CLAUDE_DESKTOP_TERM) {
+    return "clipcmd: for output buttons here, type `clipcmd shell` (the Claude app then stops tracking this tab's commands).";
+  }
+  return 'clipcmd: to also copy command output, run this shell inside `clipcmd shell`.';
 }
 
 function tailBytes(text: string, maxBytes: number): string {

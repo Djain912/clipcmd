@@ -175,6 +175,9 @@ function _clipcmd_want_autoshell
     test "$CLIPCMD_AUTOSHELL" = 0 -o "$TERM_PROGRAM" = vscode; and return 1
     if test "$CLIPCMD_AUTOSHELL" != 1
         status is-interactive; and test -t 0 -a -t 1 -a "$TERM" != dumb; or return 1
+        # Not the Claude desktop app's terminal: it starts tracking commands after this
+        # file, which a nested shell would prevent (=1 still forces it)
+        test "$TERM_PROGRAM" = claude-desktop; and return 1
         set -q INSIDE_EMACS; or set -q SSH_CONNECTION; and return 1
         if test -r "$_clipcmd_dir/config.json"
             string match -qr '"autoShell"\s*:\s*false' < "$_clipcmd_dir/config.json"; and return 1

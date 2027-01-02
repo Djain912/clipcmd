@@ -233,7 +233,7 @@ The buttons need a terminal that supports OSC 8 hyperlinks; elsewhere they appea
 |----------------------------|-------------------|
 | Windows Terminal           | ✅ (buttons are shortcut links, see [How It Works](#how-it-works)) |
 | VS Code terminal           | ✅ (works alongside VS Code's shell integration) |
-| Claude desktop app's terminal | ✅ (buttons are web links to the daemon: click one, then **OK** when it asks to open `127.0.0.1`) |
+| Claude desktop app's terminal | ✅ (buttons are web links to the daemon: click one, then **OK** when it asks to open `127.0.0.1`). It gets `[COPY CMD]` and `[+]`; for the output buttons type `clipcmd shell`, which stops the app tracking that tab's commands |
 | iTerm2, WezTerm, kitty     | ✅ |
 | GNOME Terminal, other VTE-based terminals | ✅ |
 | Konsole (KDE)              | ⚠️ needs two profile settings, see [Troubleshooting](#troubleshooting) |
@@ -267,6 +267,8 @@ Start with `clipcmd doctor`: it checks Node.js, the config, the daemon, each hoo
 **Windows Terminal asks "open this link?" on every click** — it got `clipcmd://` links because the shortcut template is missing: run `clipcmd init`. If `clipcmd init` could not edit Windows Terminal's settings (it says so), also add `"safeUriSchemes": ["clipcmd"]` to the top level of Windows Terminal's `settings.json`.
 
 **VS Code asks whether to allow `clipcmd` links** — choose *Allow* once, or install the clipcmd VS Code extension, which allows them for you.
+
+**In the Claude desktop app, only `[COPY CMD]` and `[+]` appear** — type `clipcmd shell` in that terminal to get `[COPY OUTPUT]`, `[COPY BOTH]` and `[→ AI]` too. clipcmd does not do this by itself there, because the app starts tracking commands only after your profile has run. While you are inside, the app does not follow that tab's commands (agents can still read them through clipcmd's MCP server); `exit` leaves.
 
 **In the Claude desktop app, a button says "This file is outside this session's folders"** — those buttons were printed by an older clipcmd daemon. Restart it (`clipcmd stop`, then `clipcmd start`) and run a command: the new buttons are web links, the only kind that terminal opens.
 

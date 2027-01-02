@@ -684,6 +684,7 @@ describe('Windows shortcut buttons and the click tip', () => {
     expect(body).toContain(`\x1b]8;;http://127.0.0.1:${d.port}/select?id=${id}\x07[+]`);
     expect(body).not.toContain('file:///');
     expect(body).not.toContain(`${urlScheme()}://`);
+    expect(body).toContain('for output buttons here, type `clipcmd shell`');
 
     // and a click on one copies
     const click = await request(d.port, `/copy?id=${id}&type=cmd`, {

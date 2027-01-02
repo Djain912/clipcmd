@@ -31,6 +31,9 @@ Commands:
                       (\`clipcmd init\` adds it to Claude, VS Code, Cursor, JetBrains Junie, ...)
 
 Run \`clipcmd init\`, then open a new terminal.
+
+Claude desktop app: its terminal shows only [COPY CMD] and [+]. Type \`clipcmd shell\` there for
+all the buttons (the app then stops tracking that tab's commands).
 `;
 
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {

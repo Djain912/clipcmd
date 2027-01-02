@@ -265,6 +265,14 @@ for (const shell of POSIX_SHELLS) {
         expect(code).toBe(5);
       });
 
+      it("leaves the Claude desktop app's terminal alone, so the app can still track its commands", async () => {
+        registerDaemon();
+        writeRc();
+        const { code } = await startInTerminal({ CLIPCMD_AUTOSHELL: undefined, TERM_PROGRAM: 'claude-desktop', CLIPCMD_FAKE_EXIT: '5' });
+        expect(calls()).toEqual([]);
+        expect(code).toBe(3);
+      });
+
       it('passes --login for login shells', async () => {
         registerDaemon();
         writeRc(shell.loginRc);

@@ -4,6 +4,7 @@ All notable changes to the `clipcmd` CLI. This project follows [Semantic Version
 
 ## Unreleased
 
+- bash, zsh and fish: the Claude desktop app's terminal is no longer continued in `clipcmd shell` by itself, which stopped the app from tracking its commands. It shows `[COPY CMD]` and `[+]`, and a hint: type `clipcmd shell` for the output buttons. Run `clipcmd init` again to update the hook.
 - A copy that fails because the clipboard cannot be written now says so: a red "Copy failed" tag on Windows, a notification on macOS and Linux. Before, the click showed nothing. (`"copyFeedback": false` turns this off too.)
 
 ## 0.1.5 — 2026-12-31

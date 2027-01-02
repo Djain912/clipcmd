@@ -71,6 +71,8 @@ The line starts with a green **✓** or a red **✗ exit 1**, so you can see at 
 
 Works in **PowerShell** (5.1 and 7), **bash** (including Git Bash), **zsh** and **fish** on **Windows, macOS and Linux** — in Windows Terminal, VS Code, iTerm2, GNOME Terminal, WezTerm, kitty and any other terminal with [clickable links](cli/README.md#terminal-compatibility).
 
+> **Claude desktop app:** its terminal shows only `[COPY CMD]` and `[+]`. Type `clipcmd shell` there to get all the buttons ([why](cli/README.md#troubleshooting)).
+
 ## Quick start
 
 You need [Node.js](https://nodejs.org) 20 or newer (`node -v` tells you which one you have).

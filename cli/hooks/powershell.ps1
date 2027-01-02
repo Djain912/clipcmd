@@ -260,6 +260,9 @@ if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
       if ($startArgs[$i] -match $harmless) { continue }
       return $false
     }
+    # The Claude desktop app's terminal starts tracking commands after the profile,
+    # which a nested shell would prevent
+    if ($env:TERM_PROGRAM -eq 'claude-desktop') { return $false }
     return -not [Console]::IsInputRedirected
   }
 
