@@ -9,12 +9,12 @@
     "subfolder": "cli"
   },
   "websiteUrl": "https://djain912.github.io/clipcmd/",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "clipcmd",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "transport": {
         "type": "stdio"
       },
